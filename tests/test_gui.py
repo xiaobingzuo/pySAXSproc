@@ -964,7 +964,7 @@ class TestHomeDirectory(unittest.TestCase):
         window = self._window()
         self.assertEqual(window.session.home_directory, "")
         self._patch(self.W.QFileDialog, "getExistingDirectory", lambda *a, **k: self.home)
-        window.viewer.browser.choose_directory()           # = File > Open folder
+        window.viewer.browser.choose_directory()           # = File > Set Home Folder
         self.assertEqual(window.session.home_directory, os.path.normpath(self.home))
         self.assertTrue(os.path.exists(self.settings_file))
 
@@ -972,6 +972,17 @@ class TestHomeDirectory(unittest.TestCase):
         self.assertEqual(relaunched.session.home_directory, os.path.normpath(self.home))
         self.assertEqual(os.path.normcase(relaunched.viewer.browser.directory),
                          os.path.normcase(os.path.normpath(self.home)))
+
+    def test_file_menu_has_set_home_folder(self):
+        from pysaxsproc.app import MainWindow
+
+        window = MainWindow()
+        self.windows.append(window) if hasattr(self, "windows") else None
+        file_menu = window.menuBar().actions()[0].menu()
+        texts = [action.text() for action in file_menu.actions()]
+        self.assertIn("Set &Home Folder…", texts)
+        self.assertNotIn("Open &folder…", texts)
+        window.close()
 
     def test_dialogs_start_in_the_home_folder(self):
         window = self._window()
@@ -1033,6 +1044,52 @@ class TestOneDTab(unittest.TestCase):
         self.window.close()
         self.window.deleteLater()
         self.app.processEvents()
+
+    def test_stop_plotting_keeps_what_is_drawn(self):
+        from pysaxsproc.oned import panel as oned_panel
+        from pysaxsproc.viewer.qtcompat import QtCore
+
+        self.assertTrue(self.tab.load_log(self.log))
+        self.assertFalse(self.tab.stop_plot_button.isEnabled())
+        saved = oned_panel.PLOT_EVENTS_INTERVAL_S
+        oned_panel.PLOT_EVENTS_INTERVAL_S = 0.0       # process events at every curve
+        try:
+            QtCore.QTimer.singleShot(0, self.tab.stop_plotting)   # "click" Stop as soon as it can
+            self.tab._check_all(True)
+        finally:
+            oned_panel.PLOT_EVENTS_INTERVAL_S = saved
+        self.assertTrue(self.tab.plot_stopped)
+        total = sum(len(stems) for stems in self.tab.checked_shots().values())
+        self.assertLess(len(self.tab.plotted), total)
+        self.assertIn("Plotting stopped", self.tab.messages.toPlainText())
+        self.assertFalse(self.tab.stop_plot_button.isEnabled())
+        # the next change of selection plots normally again
+        self.tab._check_all(True)
+        self.assertFalse(self.tab.plot_stopped)
+        self.assertGreaterEqual(len(self.tab.plotted), total)
+
+    def test_changing_the_selection_while_plotting_restarts_the_plot(self):
+        from pysaxsproc.oned import panel as oned_panel
+        from pysaxsproc.viewer.qtcompat import QtCore
+
+        self.assertTrue(self.tab.load_log(self.log))
+        first = self.tab.tree.topLevelItem(0)
+        stem = first.child(0).data(0, oned_panel.ROLE_STEM)
+        saved = oned_panel.PLOT_EVENTS_INTERVAL_S
+        oned_panel.PLOT_EVENTS_INTERVAL_S = 0.0
+
+        def narrow():                   # the user unticks everything but one shot
+            self.tab._check_all(False)
+            self.tab.set_checked([stem])
+
+        try:
+            QtCore.QTimer.singleShot(0, narrow)
+            self.tab._check_all(True)
+        finally:
+            oned_panel.PLOT_EVENTS_INTERVAL_S = saved
+        self.assertFalse(self.tab.plot_stopped)
+        self.assertIn(stem, self.tab.plotted)
+        self.assertTrue(all(label in (stem, "W" + stem[1:]) for label in self.tab.plotted))
 
     def test_log_builds_the_measurement_tree_and_default_folders(self):
         self.assertTrue(self.tab.load_log(self.log))
@@ -1586,6 +1643,27 @@ class TestBatchTab(unittest.TestCase):
         self.tab.show_figure_window()
         self.assertTrue(self.tab.figure_window.isVisible())
         self.tab.figure_window.close()
+
+    def test_figures_and_parallel_options(self):
+        settings = self.tab.settings()
+        self.assertTrue(settings.save_figures)
+        self.assertEqual(settings.workers, 1)
+        self.assertFalse(self.tab.workers_spin.isEnabled())
+        self.tab.figures_check.setChecked(False)
+        self.tab.parallel_check.setChecked(True)
+        self.assertTrue(self.tab.workers_spin.isEnabled())
+        self.tab.workers_spin.setValue(2)
+        settings = self.tab.settings()
+        self.assertFalse(settings.save_figures)
+        self.assertEqual(settings.workers, 2)
+        self.tab.serials_edit.setText("1-5")
+        self.assertTrue(self.tab.start())
+        self.tab.wait()
+        self.assertEqual(self.tab.table.rowCount(), 5)
+        text = self.tab.messages.toPlainText()
+        self.assertIn("with 2 worker processes", text)
+        self.assertIn("Figures were not saved", text)
+        self.assertFalse(self.tab.figure_window.isVisible())       # nothing to show
 
     def test_bad_inputs_are_reported(self):
         self.tab.serials_edit.setText("")

@@ -48,7 +48,7 @@ class FileBrowser(QtWidgets.QWidget):
 
     file_selected = QtCore.pyqtSignal(str)
 
-    #: A folder chosen with Open folder (File menu or the "..." button) --
+    #: A folder chosen with Set Home Folder (File menu) or the "..." button --
     #: not one reached by clicking around.  The main window makes it home.
     folder_opened = QtCore.pyqtSignal(str)
 
@@ -187,7 +187,7 @@ class FileBrowser(QtWidgets.QWidget):
         arriving at a folder via a file inside it.
         """
         directory = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Choose image folder", self.directory or os.path.expanduser("~")
+            self, "Set home folder", self.directory or os.path.expanduser("~")
         )
         if directory:
             self.set_root(directory)

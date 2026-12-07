@@ -60,7 +60,7 @@ was an explicit decision — see the architecture decision log in `PROGRESS.md`.
 Mask, 2D → 1D, 1D Process (averaging and SAXS/WAXS merging), Background Subtraction and
 1D Batch Process (batch SAXS/WAXS processing with ATSAS analysis and a Word report).
 
-285 tests pass, including offscreen tests that drive the real Qt widgets. The maths is
+294 tests pass, including offscreen tests that drive the real Qt widgets. The maths is
 checked against numbers MATLAB itself produced: a saved session's ring points, q map,
 correction map and q-index map. The averaging matches a line-by-line transcription of
 MATLAB's C code.
@@ -131,7 +131,7 @@ pySAXSproc/
 │   └── app.py            ← main window tying the panels together
 ├── testdata/             ← synthetic test image + MATLAB reference fixture
 ├── tools/                ← diagnose_qt.py, make_matlab_reference.py, measure_gain.py
-└── tests/                ← 285 tests; python -I -m unittest discover -s tests
+└── tests/                ← 294 tests; python -I -m unittest discover -s tests
 ```
 
 `model/`, `io/`, `viewer/scaling.py`, and everything in `calibration/` and
@@ -189,13 +189,13 @@ The whole GUI uses a 10-point font (the system's font family). To change it, edi
 
 ### Home folder
 
-**File › Open folder…**, or the `…` button above the folder list, makes the chosen
+**File › Set Home Folder…**, or the `…` button above the folder list, makes the chosen
 folder the **home folder**:
 - every load and save dialog starts there: images, masks, setup files, 1-D data,
   output folders;
 - it is remembered, and the next launch opens on it.
 
-Clicking around in the folder list doesn't change it; only Open folder does. The
+Clicking around in the folder list doesn't change it; only Set Home Folder (or the `…` button) does. The
 setting is stored in a small text file, `pySAXSproc.ini` in `%APPDATA%\pySAXSproc`
 on Windows. If the folder no longer exists, it's ignored. Before any folder is
 opened, dialogs start in the image's folder, or your user folder, never the folder
@@ -514,6 +514,15 @@ Unticked shots leave both the plot and the average. Right-clicking an average, a
 merged curve or an extra file removes it from the plot; files on disk are never
 touched.
 
+**Stop plotting.** Ticking a great many shots — especially from a network drive, or
+with error bars on — can take a while. Once a plot takes more than a moment, the window
+stays responsive. A line under the list shows how many curves have been read or drawn,
+and **Stop plotting** (bottom of the left panel) becomes active. Stop keeps the curves
+drawn so far and says how many were shown; then change the selection, and the next
+change plots normally. Changing the ticks while a plot is in progress starts it again
+with the new selection. (On the 357 test files with error bars, a full plot took
+6.5 s; Stop pressed after 1.5 s returned straight away with 71 curves.)
+
 The **legend** has one entry per shot (its SAXS and WAXS curves share a colour).
 Long lists use several columns and stop at 40 entries ("… and N more"). The legend
 never shrinks the plot: drag it aside if it covers the curves. Mouse clicks on
@@ -617,9 +626,36 @@ and `W…` (WAXS); all shots with the same serial1 are one measurement.
    background it will be subtracted with.
 3. Set the outlier options (below), tick **Guinier** and **P(r)**, check the **ATSAS bin
    folder** (found automatically if possible; **Test** runs autorg; the folder is
-   remembered), and choose the **Word file** name (default `myReport.doc`).
-4. **Run batch**. The work runs in the background and the table fills in serial by
-   serial. **Stop** ends the run after the current serial.
+   remembered), and choose the **Word file** name (default `myReport.doc`). Untick
+   **Save figures** to save time: no PNG files are written and the report has text and
+   tables only.
+4. Tick **Run in parallel** (and set the number of **workers**) for long sequences. See
+   below.
+5. **Run batch**. The work runs in the background and the table fills in serial by
+   serial. **Stop** ends the run after the current serial (in a parallel run, after the
+   serials already being processed).
+
+**Parallel processing.** Averaging a serial never needs another serial; only the
+background subtraction needs the right background. So a parallel run:
+1. finds the backgrounds first, by name, before processing anything;
+2. averages all backgrounds in parallel, in worker processes;
+3. gives each sample the background in force at its place in the sequence — the last
+   background before it that averaged successfully, exactly as a one-at-a-time run
+   would;
+4. processes all samples in parallel: averaging, subtraction, Guinier, P(r), figures.
+
+The table, logs, summary and report are still in sequence order, and the results are
+the same as a one-at-a-time run. With fewer than 2 serials per worker it runs one at
+a time, because starting the workers takes a few seconds. If the worker processes
+stop unexpectedly, the remaining serials are processed one at a time and you get a
+message.
+
+Timings on 8 real serials (3 buffers, 5 samples, 45 shots each, with ATSAS):
+
+| | One at a time | 4 workers |
+|---|---|---|
+| Figures saved | 16.9 s | 7.5 s |
+| Figures not saved | 8.1 s | 3.9 s |
 
 **Figures while it runs.** Below the table, the tab shows the selected serial's averaging
 figure: all shots with the outliers marked, the good shots with the average, and

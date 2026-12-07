@@ -261,6 +261,96 @@ class TestPipeline(unittest.TestCase):
         self.assertEqual(len(run.results), 2)
 
 
+class TestParallelAndFigures(unittest.TestCase):
+    """Background assignment, parallel runs equal sequential ones, figures off."""
+
+    SERIES = {1: ("buf", 0.0, ""), 2: ("lysA", 1.0, ""), 3: ("lysB", 2.0, ""), 4: ("bkg", 0.0, ""),
+              5: ("bsaC", 1.5, ""), 6: ("bsaD", 1.0, ""), 7: ("bkgbad", 0.0, ""), 8: ("bsaE", 1.0, "")}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = make_series(tempfile.mkdtemp(), cls.SERIES, waxs=False)
+        # serial 7 is a background whose files cannot be read: it fails, and
+        # sample 8 must fall back to the previous background (serial 4)
+        saxs = os.path.join(cls.root, "SAXS", "Averaged")
+        for name in os.listdir(saxs):
+            if "_00007_" in name:
+                with open(os.path.join(saxs, name), "w") as handle:
+                    handle.write("not data\n")
+
+    def batch(self, workers=1, figures=True, serials="1-8"):
+        settings = BatchSettings.defaults(self.root, serials)
+        settings.process_waxs = settings.guinier = settings.pddf = False
+        settings.processed_dir = tempfile.mkdtemp()
+        settings.workers = workers
+        settings.save_figures = figures
+        settings.report_name = "r.docx"
+        return run_batch(settings)
+
+    def test_plan_jobs_finds_backgrounds_first(self):
+        from pysaxsproc.batch.pipeline import plan_jobs
+
+        index = index_folder(os.path.join(self.root, "SAXS", "Averaged"), "S")
+        jobs = plan_jobs([2, 1, 3, 4, 5, 99, 7, 8], index)
+        self.assertEqual([j.role for j in jobs],
+                         ["sample", "background", "sample", "background", "sample", "missing", "background",
+                          "sample"])
+        self.assertEqual(jobs[0].backgrounds, [])            # before any background
+        self.assertEqual(jobs[2].backgrounds, [1])
+        self.assertEqual(jobs[4].backgrounds, [3, 1])          # latest first
+        self.assertEqual(jobs[7].backgrounds, [6, 3, 1])
+
+    def test_parallel_equals_sequential(self):
+        sequential = self.batch(workers=1)
+        parallel = self.batch(workers=2)
+        self.assertEqual(sequential.workers_used, 1)
+        self.assertEqual(parallel.workers_used, 2)
+        self.assertEqual([r.serial1 for r in parallel.results], list(range(1, 9)))      # sequence order
+        for a, b in zip(sequential.results, parallel.results):
+            self.assertEqual((a.name, a.role, a.background), (b.name, b.role, b.background))
+            if a.saxs and a.saxs.bsub is not None:
+                np.testing.assert_allclose(a.saxs.bsub.intensity, b.saxs.bsub.intensity)
+        by_serial = {r.serial1: r for r in parallel.results}
+        self.assertEqual(by_serial[3].background, "Sbuf_00001")
+        self.assertEqual(by_serial[5].background, "Sbkg_00004")
+        self.assertEqual(by_serial[8].background, "Sbkg_00004")    # serial 7 failed
+        with open(parallel.summary_path, encoding="utf-8") as handle:
+            self.assertEqual([row["serial1"] for row in csv.DictReader(handle)], [str(n) for n in range(1, 9)])
+
+    def test_small_runs_stay_sequential(self):
+        run = self.batch(workers=4, serials="1,2")            # 2 serials < 4 workers x 2
+        self.assertEqual(run.workers_used, 1)
+
+    def test_broken_worker_pool_finishes_one_at_a_time(self):
+        from concurrent.futures.process import BrokenProcessPool
+
+        from pysaxsproc.batch import pipeline
+
+        saved = pipeline._parallel_phases
+
+        def broken(*_args, **_kwargs):
+            raise BrokenProcessPool("simulated")
+
+        pipeline._parallel_phases = broken
+        try:
+            run = self.batch(workers=2)
+        finally:
+            pipeline._parallel_phases = saved
+        self.assertEqual(run.workers_used, 1)
+        self.assertIn("one at a time", run.parallel_note)
+        self.assertEqual([r.serial1 for r in run.results], list(range(1, 9)))
+        self.assertEqual({r.serial1: r.background for r in run.results}[8], "Sbkg_00004")
+
+    def test_figures_off(self):
+        run = self.batch(figures=False, serials="1,2")
+        self.assertFalse(any(name.endswith(".png") for name in os.listdir(run.settings.processed_dir)))
+        self.assertTrue(all(not r.figures for r in run.results))
+        import docx
+
+        self.assertEqual(len(docx.Document(run.report_path).inline_shapes), 0)
+        self.assertTrue(os.path.isfile(run.results[1].saxs.bsub_path))     # data still written
+
+
 class TestReportAppend(unittest.TestCase):
     """An existing report is never overwritten: runs are appended."""
 

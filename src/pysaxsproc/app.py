@@ -89,7 +89,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._build_menus()
         self.statusBar().showMessage("Ready")
 
-        # The home folder: set by Open folder, remembered between runs.
+        # The home folder: set by File > Set Home Folder, remembered between runs.
         self.viewer.browser.folder_opened.connect(self.set_home_directory)
         saved = str(self.settings.value(HOME_KEY, "") or "")
         if saved and os.path.isdir(saved):
@@ -121,7 +121,10 @@ class MainWindow(QtWidgets.QMainWindow):
         open_action.triggered.connect(self.viewer.open_file_dialog)
         file_menu.addAction(open_action)
 
-        folder_action = QtGui.QAction("Open &folder…", self)
+        folder_action = QtGui.QAction("Set &Home Folder…", self)
+        folder_action.setToolTip("Choose a folder: it opens in the Image Viewer's folder list, every "
+                                 "file dialog starts there, and it is remembered for the next launch")
+        folder_action.setStatusTip(folder_action.toolTip())
         folder_action.triggered.connect(self.viewer.browser.choose_directory)
         file_menu.addAction(folder_action)
 

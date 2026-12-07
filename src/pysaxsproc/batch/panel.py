@@ -22,10 +22,17 @@ import os
 
 from ..model.session import Session
 from ..viewer.qtcompat import QtCore, QtGui, QtWidgets
-from ..viewer.typed_spin import TypedDoubleSpinBox
+from ..viewer.typed_spin import TypedDoubleSpinBox, TypedSpinBox
 from .atsas import PDDF_Q_MAX, check_atsas, find_atsas
 from .outliers import METHODS, OutlierParams
-from .pipeline import DEFAULT_REPORT, BatchSettings, SerialResult, run_batch
+from .pipeline import (
+    DEFAULT_REPORT,
+    DEFAULT_WORKERS,
+    PARALLEL_MIN_SERIALS_PER_WORKER,
+    BatchSettings,
+    SerialResult,
+    run_batch,
+)
 from .serials import index_folder, is_background, parse_serials
 
 MESSAGE_COLOURS = {"warn": "#c86400", "error": "#c8281e"}
@@ -297,7 +304,26 @@ class BatchPanel(QtWidgets.QWidget):
                                     ".docx always works). An existing report is not overwritten: "
                                     "each run is appended to it.")
         rep.addRow("Word file", self.report_edit)
+        self.figures_check = QtWidgets.QCheckBox("Save figures (PNG files, and in the report)")
+        self.figures_check.setChecked(True)
+        self.figures_check.setToolTip("Untick to save time: no figures are drawn, the report has the "
+                                      "text and tables only")
+        rep.addRow(self.figures_check)
         layout.addWidget(report)
+
+        self.parallel_check = QtWidgets.QCheckBox("Run in parallel")
+        self.parallel_check.setToolTip(
+            "Backgrounds are found first (by name) and averaged in parallel, then every sample is "
+            "processed in parallel with the background in force at its place in the sequence. "
+            f"Results stay in sequence order. Fewer than {PARALLEL_MIN_SERIALS_PER_WORKER} serials per "
+            "worker run one at a time (starting workers takes a few seconds).")
+        self.workers_spin = TypedSpinBox()
+        self.workers_spin.setRange(2, max(2, os.cpu_count() or 2))
+        self.workers_spin.setValue(DEFAULT_WORKERS)
+        self.workers_spin.setToolTip("Number of worker processes")
+        self.workers_spin.setEnabled(False)
+        self.parallel_check.toggled.connect(self.workers_spin.setEnabled)
+        layout.addWidget(self._row(self.parallel_check, QtWidgets.QLabel("workers"), self.workers_spin))
 
         self.run_button = self._button("Run batch", self.start, "Process the whole sequence")
         self.stop_button = self._button("Stop", self.stop, "Stop after the current serial")
@@ -414,7 +440,9 @@ class BatchPanel(QtWidgets.QWidget):
             guinier=self.guinier_check.isChecked(), pddf=self.pddf_check.isChecked(),
             pddf_q_max=self.pddf_qmax_spin.value(),
             atsas_bin=self.atsas_edit.text().strip(),
-            report_name=self.report_edit.text().strip() or DEFAULT_REPORT)
+            report_name=self.report_edit.text().strip() or DEFAULT_REPORT,
+            save_figures=self.figures_check.isChecked(),
+            workers=self.workers_spin.value() if self.parallel_check.isChecked() else 1)
 
     # -- preview ---------------------------------------------------------------------
 
@@ -540,13 +568,21 @@ class BatchPanel(QtWidgets.QWidget):
                 self._show_row(row)
             else:
                 self.table.selectRow(row)          # -> _show_row
-        if result.role == "sample" and not self._window_closed_by_user \
+        if result.role == "sample" and result.figures and not self._window_closed_by_user \
                 and not self.figure_window.isVisible():
             self.show_figure_window()
 
     def _on_run_done(self, batch) -> None:
         self.last_run = batch
-        lines = [("ok", f"{len(batch.results)} serial(s) processed" + (" (stopped)" if batch.stopped else ""))]
+        lines = [("ok", f"{len(batch.results)} serial(s) processed" + (" (stopped)" if batch.stopped else "")
+                  + (f" with {batch.workers_used} worker processes" if batch.workers_used > 1 else ""))]
+        if batch.parallel_note:
+            lines.append(("warn", f"Parallel run: {batch.parallel_note}"))
+        elif batch.settings.workers > 1 and batch.workers_used == 1:
+            lines.append(("ok", f"Ran one at a time: fewer than {PARALLEL_MIN_SERIALS_PER_WORKER} serials per "
+                                "worker (starting workers would cost more than it saves)"))
+        if not batch.settings.save_figures:
+            lines.append(("ok", "Figures were not saved (option off)"))
         if batch.report_path:
             note = batch.report_note
             trouble = "could not" in note or "not available" in note

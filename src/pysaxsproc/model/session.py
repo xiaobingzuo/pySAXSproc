@@ -79,7 +79,7 @@ class Session:
         self.image_operation = ImageOperation()
         self.image: LoadedImage | None = None
         self.frame_index: int = 0
-        #: The folder chosen with File > Open folder; every load/save dialog
+        #: The folder chosen with File > Set Home Folder; every load/save dialog
         #: starts here.  Remembered between runs by the main window.
         self.home_directory: str = ""
         self.mask: np.ndarray | None = None
