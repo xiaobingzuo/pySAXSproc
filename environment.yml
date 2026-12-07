@@ -1,0 +1,58 @@
+## pySAXSproc conda environment
+##
+##   conda env create -f environment.yml
+##   conda activate pysaxs
+##   python run_pysaxsproc.py
+##
+## To update an existing env after this file changes:
+##   conda env update -f environment.yml --prune
+##
+## Two Qt notes, both learned the hard way. If the GUI dies with
+##
+##   ImportError: DLL load failed while importing QtCore:
+##   The specified procedure could not be found.
+##
+## run `python tools/diagnose_qt.py` rather than reinstalling at random.
+##
+## 1. Exactly ONE Qt in the environment. conda-forge's Qt6 packages and the
+##    PyQt6 pip wheels each bundle their own Qt DLLs, and with both present
+##    PyQt6 can bind against the wrong ones. The trap is that conda-forge's
+##    `matplotlib` depends on `pyqt` and so pulls in conda's Qt6 behind your
+##    back -- hence `matplotlib-base` below, the identical library without
+##    the Qt dependency. Do not "fix" it back to `matplotlib`.
+##
+## 2. PyQt6 is pinned, not floating. The PyQt6 / PyQt6-Qt6 / PyQt6-sip wheels
+##    must be ABI-compatible with each other, and the newest Qt builds also
+##    want a current Microsoft Visual C++ 2015-2022 Redistributable. 6.7.x is
+##    a conservative, widely deployed choice; unpin it only deliberately.
+name: pysaxs
+
+channels:
+  - conda-forge
+
+dependencies:
+  # Python 3.10 is the floor: the code uses `X | None` annotations.
+  - python=3.12
+
+  # Core numerics and io -- these have compiled extensions, so conda-forge
+  # builds are preferable to pip wheels.
+  - numpy
+  - scipy          # Phase 2 geometry fitting (not used by the viewer yet)
+  - h5py           # HDF5 beamline files
+  - tifffile       # preferred TIFF reader
+  - pillow         # fallback image reader, and mask bitmaps
+  # matplotlib-base, NOT matplotlib -- see the Qt note at the top of the file.
+  - matplotlib-base
+  - pyyaml
+  - python-docx    # Phase 6 batch report (Word)
+  - pywin32        # Windows: lets Word save the report as .doc
+
+  # Testing
+  - pytest
+
+  - pip
+  - pip:
+      # Pinned as a matched set -- see note 2 at the top of this file.
+      - PyQt6==6.7.1
+      - PyQt6-Qt6==6.7.1
+      - PyQt6-sip==13.8.0

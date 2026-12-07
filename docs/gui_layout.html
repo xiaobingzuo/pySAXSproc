@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>pySAXSproc — proposed GUI layout (rev 2)</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:28px 32px 70px; background:#f4f5f7; color:#1b1d20;
+         font:13px/1.45 "Segoe UI", system-ui, sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:34px 0 10px; padding-bottom:5px;
+       border-bottom:1px solid #d3d6db; }
+  .sub { color:#5c6168; margin:0 0 10px; max-width:1000px; }
+  .wrap { max-width:1060px; }
+
+  .window { border:1px solid #a9adb4; border-radius:5px; background:#eceef1;
+            box-shadow:0 1px 4px rgba(0,0,0,.12); overflow:hidden; }
+  .titlebar { background:linear-gradient(#fbfbfc,#e9ebee); border-bottom:1px solid #c6cad0;
+              padding:5px 10px; font-size:12px; color:#40454c; }
+  .menubar { background:#f6f7f9; border-bottom:1px solid #dcdfe4; padding:3px 10px;
+             font-size:11.5px; color:#4a4f56; }
+  .menubar span { margin-right:14px; }
+  .toolbar { background:#f1f3f6; border-bottom:1px solid #dcdfe4; padding:4px 10px;
+             display:flex; gap:7px; align-items:center; }
+  .tgl { font-size:11.5px; padding:2px 11px; border-radius:3px; border:1px solid #9aa0a8;
+         background:linear-gradient(#fdfdfe,#eceef1); color:#3c4047; }
+  .tgl.on { background:linear-gradient(#dce9f9,#bed6f2); border-color:#6b93c7;
+            font-weight:600; color:#15365e; }
+  .tbsep { width:1px; height:16px; background:#ccd0d6; margin:0 4px; }
+  .tbnote { margin-left:auto; font-size:11px; color:#80858d; }
+
+  .cols { display:flex; }
+  .col { border-right:1px solid #c6cad0; padding:7px; overflow:hidden; }
+  .col:last-child { border-right:0; }
+  .col h3 { margin:0 0 3px; font-size:11.5px; letter-spacing:.02em;
+            text-transform:uppercase; color:#6b7078; }
+  .px { font-size:10.5px; color:#8b9098; font-variant-numeric:tabular-nums; }
+  .c-browse,.c-disp { background:#f7f8fa; }
+  .c-image { flex:1; background:#fdfdfe; min-width:0; }
+  .c-right { background:#eef1f6; }
+  .stub { background:#fff; border:1px solid #d7dade; border-radius:3px; margin-top:5px;
+          padding:5px 6px; font-size:11px; color:#565b62; }
+  .stub.short { height:42px; }
+  .imagearea { margin-top:5px; border-radius:3px;
+    background:radial-gradient(circle at 50% 52%, #c8d8f0 0 6%, #7ea2d8 9%, #2d4f88 16%,
+                #16294a 30%, #0d1627 55%, #090e18 100%);
+    display:flex; align-items:flex-start; justify-content:center; color:#e7ecf4;
+    font-size:11px; padding-top:5px; font-family:Consolas, monospace; }
+  .pane { border:1px solid #b9bec6; border-radius:4px; background:#f8f9fb; margin-top:5px;
+          padding:5px 6px; font-size:11px; }
+  .pane b { font-size:11.5px; }
+  .pane.geo { background:#fff8e6; border-color:#e0c893; }
+  .pane.cal { background:#eaf3ea; border-color:#a8c7a8; }
+  .pane.conv{ background:#e9eef7; border-color:#a6b6d2; }
+  .pane small { color:#6b7078; }
+  .prow { display:flex; gap:5px; }
+  .prow > .pane { flex:1; margin-top:5px; }
+
+  .group { border:1px solid #b9bec6; border-radius:4px; background:#fbfcfd;
+           margin-bottom:9px; padding:9px 10px 10px; }
+  .group > .gt { font-weight:600; font-size:12px; margin:-17px 0 8px -3px;
+                 background:#fbfcfd; display:inline-block; padding:0 5px; }
+  .group.geo { background:#fffdf6; border-color:#e0c893; }
+  .group.geo > .gt { background:#fffdf6; }
+  .group.cal { background:#f7fbf7; border-color:#a8c7a8; }
+  .group.cal > .gt { background:#f7fbf7; }
+  .group.conv{ background:#f7f9fd; border-color:#a6b6d2; }
+  .group.conv > .gt { background:#f7f9fd; }
+
+  table.f { width:100%; border-collapse:collapse; }
+  table.f td { padding:2px 0; vertical-align:middle; }
+  table.f td.l { width:92px; color:#3c4047; text-align:right; padding-right:8px;
+                 white-space:nowrap; }
+  .fld { display:inline-block; background:#fff; border:1px solid #9aa0a8; border-radius:2px;
+         padding:2px 5px; font-size:11.5px; min-width:54px; font-variant-numeric:tabular-nums; }
+  .fld.xw { width:100%; } .fld.n { min-width:40px; } .fld.nn { min-width:30px; }
+  .fld.ro { background:#eef0f3; color:#555; }
+  .spin::after { content:"⌃⌄"; font-size:7px; color:#7b8089; margin-left:5px;
+                 letter-spacing:-1px; }
+  .combo::after { content:" ▾"; color:#555; }
+  .btn { display:inline-block; background:linear-gradient(#fdfdfe,#eceef1);
+         border:1px solid #9aa0a8; border-radius:3px; padding:3px 9px; font-size:11.5px; }
+  .btn.sm { padding:2px 6px; font-size:11px; }
+  .btn.primary { background:linear-gradient(#eaf1fb,#d3e2f7); border-color:#7d9ec9;
+                 font-weight:600; }
+  .chk::before { content:"☑"; margin-right:4px; color:#2b5fa8; }
+  .chk.off::before { content:"☐"; color:#767b83; }
+  .rad::before { content:"◉"; margin-right:4px; color:#2b5fa8; }
+  .rad.off::before { content:"○"; color:#767b83; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:5px 0 0; }
+  .note { color:#6b7078; font-size:11px; margin-top:6px; }
+  .sect { border:1px solid #c3cbd8; border-radius:3px; background:#fff; margin-top:6px; }
+  .sect > .sh { padding:4px 8px; font-weight:600; font-size:11.5px;
+                background:linear-gradient(#f6f8fb,#e9edf4); border-radius:2px 2px 0 0;
+                display:flex; justify-content:space-between; }
+  .sect.closed > .sh { border-radius:2px; }
+  .sect > .sb { padding:7px 9px 9px; border-top:1px solid #dde2ea; }
+  .two { display:flex; gap:10px; }
+  .two > div { flex:1; min-width:0; }
+  /* 250-px columns need a tighter label gutter than the 500-px blocks */
+  .nrw table.f td.l { width:58px; padding-right:6px; }
+  .nrw .fld { min-width:44px; }
+  .nrw .fld.nn { min-width:28px; }
+  .nrw .btn { padding:2px 6px; }
+  table.q { width:100%; border-collapse:collapse; font-size:11.5px;
+            font-variant-numeric:tabular-nums; }
+  table.q th { background:#eef1f5; border:1px solid #d3d8e0; padding:2px 5px;
+               font-weight:600; text-align:left; }
+  table.q td { border:1px solid #e2e6ec; padding:2px 5px; }
+  table.q tr.off td { color:#9aa0a8; }
+  .tag { font-size:10px; background:#e5ecf7; color:#2b5fa8; border-radius:9px;
+         padding:1px 7px; margin-left:6px; vertical-align:1px; }
+  .tag.warn { background:#fdefe0; color:#9a5b14; }
+  .tag.ok { background:#e4f1e4; color:#2f6b35; }
+  .tag.new { background:#f0e8f8; color:#6b3b9a; }
+  ul.notes { max-width:1000px; padding-left:20px; }
+  ul.notes li { margin-bottom:8px; }
+  code { background:#e8eaee; padding:1px 4px; border-radius:3px; font-size:11.5px; }
+  .legend { display:flex; gap:18px; font-size:11.5px; margin:10px 0 0; color:#4a4f56; }
+  .swatch { display:inline-block; width:11px; height:11px; border-radius:2px;
+            margin-right:5px; vertical-align:-1px; border:1px solid #999; }
+  .warnbox { background:#fff6e8; border:1px solid #e3c591; border-left-width:4px;
+             border-radius:3px; padding:10px 13px; max-width:1000px; margin:10px 0 0; }
+  .warnbox b { color:#8a5212; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>pySAXSproc — proposed single-window layout <span class="tag">rev 4</span></h1>
+<p class="sub">Starts in viewing mode. Calibration and Conversion are toggles. Width
+budget on a 1920&nbsp;px screen: <b>Browser 200 · Image 1040 · Display 180 ·
+Geo/Cal/Conv 500</b>. The three side columns are fixed; the image takes whatever is
+left, so it is ~1040&nbsp;px here and larger on a wider monitor.</p>
+
+<h2>1 · Viewing mode — how the program always starts</h2>
+<p class="sub">Three columns, 1420&nbsp;px, pan/zoom live. Nothing about calibration or
+conversion is on screen.</p>
+
+<div class="window" style="width:72%">
+  <div class="titlebar">pySAXSproc — AgBeh_0p5s_001.tif</div>
+  <div class="menubar"><span>File</span><span>View</span><span>Geometry</span><span>Process</span><span>Help</span></div>
+  <div class="toolbar">
+    <span class="tgl on">pan / zoom</span><span class="tgl">mask</span><span class="tgl">ROI</span>
+    <span class="tbsep"></span>
+    <span class="tgl">Calibration</span><span class="tgl">Conversion</span>
+    <span class="tbnote">1420 px</span>
+  </div>
+  <div class="cols" style="height:196px">
+    <div class="col c-browse" style="width:14.1%">
+      <h3>Browser</h3><div class="px">200</div>
+      <div class="stub">path …  ↑</div>
+      <div class="stub short">[SAXS][WAXS]</div>
+      <div class="stub" style="height:58px">files…</div>
+    </div>
+    <div class="col c-image">
+      <h3>Image</h3><div class="px">1040 px (flexes)</div>
+      <div class="imagearea" style="height:138px">AgBeh_0p5s_001.tif</div>
+    </div>
+    <div class="col c-disp" style="width:12.7%">
+      <h3>Display</h3><div class="px">180</div>
+      <div class="stub short">scale · cmap</div>
+      <div class="stub short">min / max</div>
+      <div class="stub short">zoom range</div>
+    </div>
+  </div>
+</div>
+
+<h2>2 · Both toggles on</h2>
+
+<div class="warnbox">
+  <b>200 + 1040 + 180 + 500 = 1920 — the image keeps its width.</b> Inside the
+  500&nbsp;px panel, <b>Geometry (220) and Calibration (280) sit side by side
+  and stay pinned</b> — they never scroll, so the ring table is always in view while you
+  refine. <b>Conversion scrolls underneath them</b>, itself two 250&nbsp;px columns, and
+  the Process buttons are pinned below that. So the panel is pinned top, scrolling
+  middle, pinned bottom. The pinned pair is ~320&nbsp;px of the ~900&nbsp;px client
+  height, leaving ~500 of scroll viewport for Conversion — which, two-up, shows three or
+  four expanded sections at once.
+  <br><br>
+  One correction to the arithmetic: 1920 is the <i>screen</i>, not the client area.
+  Window border, three splitter handles and a scrollbar eat 25–30&nbsp;px. So the three
+  side columns are fixed at 200 / 180 / 500 and the <b>image flexes</b> into what is
+  left — ~1010&nbsp;px on this screen rather than exactly 1040, and more on a bigger one.
+  Fixing all four would force a horizontal scrollbar.
+</div>
+
+<div class="window" style="margin-top:12px">
+  <div class="titlebar">pySAXSproc — AgBeh_0p5s_001.tif</div>
+  <div class="menubar"><span>File</span><span>View</span><span>Geometry</span><span>Process</span><span>Help</span></div>
+  <div class="toolbar">
+    <span class="tgl on">pan / zoom</span><span class="tgl">mask</span><span class="tgl">ROI</span>
+    <span class="tbsep"></span>
+    <span class="tgl on">Calibration</span><span class="tgl on">Conversion</span>
+    <span class="tbnote">1920 px — image stays ~1040 px</span>
+  </div>
+  <div class="cols" style="height:400px">
+    <div class="col c-browse" style="width:10.4%">
+      <h3>Browser</h3><div class="px">200</div>
+      <div class="stub">path … ↑</div>
+      <div class="stub short">[SAXS]</div>
+      <div class="stub" style="height:120px">files…</div>
+    </div>
+    <div class="col c-image">
+      <h3>Image</h3><div class="px">1040 px — unchanged</div>
+      <div class="imagearea" style="height:342px">AgBeh_0p5s_001.tif</div>
+    </div>
+    <div class="col c-disp" style="width:9.4%">
+      <h3>Display</h3><div class="px">180</div>
+      <div class="stub short">scale · cmap</div>
+      <div class="stub short">min / max</div>
+      <div class="stub short">zoom range</div>
+      <div class="stub short">corrections</div>
+    </div>
+    <div class="col c-right" style="width:26%">
+      <h3>Geometry · Calibration · Conversion</h3>
+      <div class="px">500 px · pinned top, scrolling middle, pinned bottom</div>
+      <div class="prow">
+        <div class="pane geo" style="height:112px; flex:0 0 44%"><b>Geometry</b><br>220 px · pinned
+          <br><small>detector · beam<br>SDD · pitch</small></div>
+        <div class="pane cal" style="height:112px; flex:0 0 56%"><b>Calibration</b><br>280 px · pinned
+          <br><small>standard · rings<br>refine</small></div>
+      </div>
+      <div class="pane conv" style="height:140px; margin-top:6px"><b>Conversion</b> —
+        2 × 250, scrolls
+        <br><small>maps &amp; masks · corrections · output &nbsp;|&nbsp;
+        q array · abs. intensity</small></div>
+      <div class="stub short" style="margin-top:6px">Process current / multiple
+        — pinned</div>
+    </div>
+  </div>
+</div>
+
+<div class="legend">
+  <span><span class="swatch" style="background:#fff8e6;border-color:#e0c893"></span>shared by both</span>
+  <span><span class="swatch" style="background:#eaf3ea;border-color:#a8c7a8"></span>calibration (detQCalib)</span>
+  <span><span class="swatch" style="background:#e9eef7;border-color:#a6b6d2"></span>conversion (qCalibration)</span>
+</div>
+
+<h2>3 · Geometry (220) and Calibration (280)</h2>
+<p class="sub">Side by side inside the 500&nbsp;px panel. Geometry is all short numeric
+fields so it gives up 30&nbsp;px to Calibration, which has the ring table and the refine
+controls to fit.</p>
+
+<div class="two" style="width:500px; gap:0">
+<div style="flex:0 0 220px">
+  <div class="group geo nrw">
+    <div class="gt">Geometry <span class="tag ok">fitted</span></div>
+    <table class="f">
+      <tr><td class="l">Detector</td><td><span class="fld xw combo">Eiger9M</span></td></tr>
+      <tr><td class="l">Size</td><td><span class="fld nn ro">3108</span>×<span
+        class="fld nn ro">3262</span> px</td></tr>
+      <tr><td class="l">Pixel</td><td><span class="fld spin">0.075</span> mm</td></tr>
+      <tr><td class="l">Beamline</td><td><span class="fld xw combo">12-ID-B</span></td></tr>
+      <tr><td class="l">Energy</td><td><span class="fld spin">13.30</span> keV</td></tr>
+      <tr><td class="l">λ</td><td><span class="fld ro">0.9322</span> Å</td></tr>
+      <tr><td class="l">Beam X</td><td><span class="fld spin">1433.0</span> px</td></tr>
+      <tr><td class="l">Beam Y</td><td><span class="fld spin">203.0</span> px</td></tr>
+      <tr><td class="l">SDD</td><td><span class="fld spin">2000.0</span> mm</td></tr>
+      <tr><td class="l">Pitch</td><td><span class="fld spin">0.000</span> °</td></tr>
+    </table>
+    <div class="row"><span class="btn">Load setup file…</span></div>
+    <div class="row"><span class="btn">Check current image</span></div>
+    <div class="note"><b>Load setup file…</b> reads an existing setup and fills these
+      fields from it. <b>Check current image</b> looks at the image on screen and fills
+      them with the defaults for that kind of image. Also happens by itself when
+      Calibration is toggled on. One set of values — the fit writes here, conversion
+      reads here.</div>
+  </div>
+</div>
+
+<div style="flex:0 0 280px">
+  <div class="group cal nrw">
+    <div class="gt">Calibration</div>
+    <table class="f">
+      <tr><td class="l">Standard</td><td><span class="fld xw combo">AgBeh_SAXS</span></td></tr>
+      <tr><td class="l">Mask</td><td><span class="chk">use</span>
+        <span class="btn sm">…</span></td></tr>
+      <tr><td colspan="2"><span class="fld xw ro">Eiger9M_goodpix.bmp</span></td></tr>
+    </table>
+    <table class="q" style="margin-top:6px">
+      <tr><th style="width:18px">#</th><th>Q (Å⁻¹)</th><th style="width:24px">fit</th></tr>
+      <tr><td>1</td><td>0.10763</td><td>☑</td></tr>
+      <tr><td>2</td><td>0.21526</td><td>☑</td></tr>
+      <tr><td>3</td><td>0.32289</td><td>☑</td></tr>
+      <tr class="off"><td>…</td><td>…</td><td>…</td></tr>
+      <tr class="off"><td>9</td><td>0.96867</td><td>☐</td></tr>
+    </table>
+    <table class="f" style="margin-top:6px">
+      <tr><td class="l">Refine ±</td><td><span class="chk">X</span><span
+        class="fld spin nn">50</span>
+        <span class="chk">Y</span><span class="fld spin nn">50</span></td></tr>
+      <tr><td class="l"></td><td><span class="chk">SDD</span><span
+        class="fld spin nn">50</span>
+        <span class="chk off">pitch</span><span class="fld spin nn">0</span></td></tr>
+      <tr><td class="l">Band</td><td><span class="fld spin nn">50</span> px
+        &nbsp;R<sub>pk</sub> <span class="fld spin nn">0.9</span></td></tr>
+    </table>
+    <div class="row"><span class="btn">Draw rings</span>
+      <span class="btn primary">Refine peaks</span></div>
+    <div class="row"><span class="btn">Clear</span>
+      <span class="chk">auto update</span></div>
+    <div class="note">χ² 0.42 · max |res| 0.5 px · 8 rings</div>
+  </div>
+</div>
+</div>
+
+<h2>4 · Conversion, two 250-px columns inside the 500</h2>
+<p class="sub">Every section is narrow enough to live in a 250&nbsp;px column, so they
+pair up two per row instead of running down the panel. Everything from the MATLAB
+window is here; the Q&nbsp;array modes keep their exact parameters.</p>
+
+<div class="group conv nrw" style="width:500px">
+  <div class="gt">Conversion <span class="tag">scrolls</span></div>
+
+  <div class="two">
+    <div>
+      <div class="sect">
+        <div class="sh"><span>Maps &amp; masks</span><span>⌄</span></div>
+        <div class="sb">
+          <div class="row"><span class="chk">pixel mask</span><span class="btn sm">…</span></div>
+          <div class="row"><span class="fld xw ro">Eiger9M_goodpix.bmp</span></div>
+          <div class="row"><span class="btn sm">Make</span><span class="btn sm">Load</span>
+            <span class="btn sm">ROI…</span></div>
+          <div class="row"><span class="chk off">use ROI</span>
+            <span class="chk off">invert</span></div>
+          <table class="f" style="margin-top:5px">
+            <tr><td class="l">q det</td><td><span class="fld spin nn">0</span>
+              – <span class="fld spin nn">1.0</span></td></tr>
+            <tr><td class="l">q mask</td><td><span class="fld spin nn">0.0</span>
+              – <span class="fld spin nn">2.0</span></td></tr>
+          </table>
+          <div class="row"><span class="chk off">sector</span>
+            <span class="fld spin nn">20</span>–<span class="fld spin nn">160</span>°</div>
+          <div class="row"><span class="chk off">invert</span><span class="btn sm">Plot</span></div>
+          <div class="row"><span class="btn primary">Calculate maps</span>
+            <span class="tag warn">stale</span></div>
+        </div>
+      </div>
+
+      <div class="sect">
+        <div class="sh"><span>Corrections</span><span>⌄</span></div>
+        <div class="sb">
+          <table class="f">
+            <tr><td class="l">Offset</td><td><span class="fld spin nn">0</span> counts</td></tr>
+            <tr><td class="l">valid</td><td><span class="fld spin nn">-1</span>–<span
+              class="fld spin nn">1e6</span></td></tr>
+            <tr><td class="l">Thick.</td><td><span class="fld spin nn">1.0</span> mm
+              &nbsp;T <span class="fld spin nn">1.0</span></td></tr>
+            <tr><td class="l">Scale</td><td><span class="fld spin nn">1.0</span></td></tr>
+            <tr><td class="l">I₀</td><td><span class="fld xw combo">none</span></td></tr>
+          </table>
+          <div class="row"><span class="chk off">subtract background…</span></div>
+          <div class="row"><span class="chk">polarisation</span>
+            <span class="chk">air path</span></div>
+          <div class="row"><span class="chk">detector path</span></div>
+        </div>
+      </div>
+
+      <div class="sect">
+        <div class="sh"><span>Output</span><span>⌄</span></div>
+        <div class="sb">
+          <div class="row"><span class="rad">Ave</span><span class="rad off">Averaged</span>
+            <span class="rad off">Selected</span></div>
+          <div class="row"><span class="fld xw ro">…/SAXS/Ave</span></div>
+          <div class="row"><span class="chk">save calibration with results</span></div>
+          <div class="row"><span class="btn sm">H5 → TIFF…</span>
+            <span class="btn sm">Show maps</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sect">
+        <div class="sh"><span>Q array</span><span>⌄</span></div>
+        <div class="sb">
+          <div class="row"><span class="rad">Pixel based</span></div>
+          <table class="f">
+            <tr><td class="l">Q pts</td><td><span class="fld spin nn">600</span></td></tr>
+          </table>
+          <div class="row"><span class="rad off">Linear Q array</span></div>
+          <div class="row"><span class="rad off">Comb. linear Q</span></div>
+          <table class="f">
+            <tr><td class="l">dQ1, Q2</td><td><span class="fld spin nn">0.00025</span>
+              <span class="fld spin nn">0.1</span></td></tr>
+            <tr><td class="l">dQ2, Q3</td><td><span class="fld spin nn">0.0005</span>
+              <span class="fld spin nn">0.35</span></td></tr>
+            <tr><td class="l">dQ3</td><td><span class="fld spin nn">0.001</span></td></tr>
+          </table>
+          <div class="row"><span class="rad off">Log Q array</span></div>
+          <div class="row"><span class="rad off">Comb. log–linear Q</span></div>
+          <table class="f">
+            <tr><td class="l">Q2, pts</td><td><span class="fld spin nn">0.1</span>
+              <span class="fld spin nn">100</span></td></tr>
+            <tr><td class="l">dQ2, Q3</td><td><span class="fld spin nn">0.002</span>
+              <span class="fld spin nn">0.5</span></td></tr>
+            <tr><td class="l">dQ3</td><td><span class="fld spin nn">0.004</span></td></tr>
+          </table>
+          <div class="note">Q2 or Q3 &lt; 0 ignores the rest.
+            <span class="tag new">validated live</span></div>
+          <div class="row"><span class="btn">Build index map</span></div>
+          <div class="row"><span class="btn sm">…from pre-defined q array</span></div>
+        </div>
+      </div>
+
+      <div class="sect">
+        <div class="sh"><span>Absolute intensity</span><span>⌄</span></div>
+        <div class="sb">
+          <table class="f">
+            <tr><td class="l">Calibrant</td><td><span class="fld xw combo">None</span></td></tr>
+            <tr><td class="l">AbsIntStd</td><td><span class="fld xw combo">None</span></td></tr>
+            <tr><td class="l">qStandard</td><td><span class="fld xw combo">None</span></td></tr>
+            <tr><td class="l">Fit q</td><td><span class="fld spin nn">0.01</span>
+              – <span class="fld spin nn">0.5</span></td></tr>
+            <tr><td class="l">Coeff</td><td><span class="fld ro nn">1.0</span></td></tr>
+          </table>
+          <div class="row"><span class="btn">Select data…</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:10px; border-top:1px solid #d6dde8; padding-top:9px">
+    <span class="btn primary">Process current</span>
+    <span class="btn">Process multiple…</span>
+  </div>
+  <div class="row"><span class="btn">Save setup…</span><span class="btn">Load setup…</span></div>
+  <div class="note">Pinned below the scrolling sections, so they never scroll out of
+    reach. <i>Process single</i> is gone — the file browser already picks the file, and
+    picking it displays it, which makes it the current image.</div>
+</div>
+
+<h2>5 · Behaviour decided so far</h2>
+<ul class="notes">
+  <li><b>Width budget: Browser 200 · Image 1040 · Display 180 · panel 500.</b> The three
+    side columns are fixed and the image flexes into the remainder, so turning the
+    toggles on widens the window instead of shrinking the image. Inside the 500&nbsp;px
+    panel, Geometry is 220&nbsp;px and Calibration 280&nbsp;px side by side, and
+    Conversion sits underneath as two 250&nbsp;px columns.</li>
+  <li><b>Geometry has two buttons.</b> <i>Load setup file…</i> populates the fields from
+    an existing setup file; <i>Check current image</i> inspects the image on screen and
+    populates them with the defaults for that kind of image — the manual form of the
+    automatic switch. Saving moved out: <i>Save setup…</i> at the bottom of the panel
+    writes geometry and conversion settings together, since they are one setup.</li>
+  <li><b>Pinned top, scrolling middle, pinned bottom.</b> Geometry and Calibration do
+    not scroll; only the Conversion sections do, with the Process buttons fixed below
+    them. The ring table and beam centre stay on screen the whole time you are
+    refining.</li>
+  <li><b>The ring table shows # / Q / fit only.</b> The predicted radius and residual
+    columns are gone; fit quality is reported once for the whole fit in the status line
+    under the group, not per ring.</li>
+  <li><b>Always starts in viewing mode</b> with pan/zoom enabled, both toggles off,
+    regardless of how it was left.</li>
+  <li><b>Mouse mode is a toggle group</b> in the toolbar: pan/zoom (default), mask paint,
+    ROI draw. Only one at a time, and pan/zoom can be switched off so a stray drag cannot
+    move the view while you are drawing.</li>
+  <li><b>Detector follows the image.</b> Loading an image whose dimensions match a known
+    detector switches to it automatically. Turning <i>Calibration</i> on re-checks the
+    image on screen and switches geometry and calibration parameters to the right
+    detector. While Calibration is off, nothing touches Geometry.</li>
+  <li><b>The switch is silent — no confirmation dialog.</b> If the loaded image says
+    Eiger9M, Geometry becomes Eiger9M, overwriting hand-typed values including the beam
+    centre. The status bar says what changed (<i>“Geometry → Eiger9M preset; beam centre
+    was 1433.0, 203.0”</i>) so the old numbers are recoverable by reading them back, but
+    nothing stops to ask.</li>
+  <li><b>Two process buttons, not three.</b> <i>Process current</i> reduces the image on
+    screen; <i>Process multiple…</i> batches a selection. <i>Process single…</i> is
+    dropped: it opened a file chooser to process one file, and in a window where the
+    browser is always visible, choosing a file and displaying it are the same act. Its
+    one distinct behaviour — reducing a file without loading it — is covered by
+    selecting that single file in <i>Process multiple</i>.</li>
+  <li><b>Convert H5 → TIFF</b> lives in the Output section, and also in the File menu.</li>
+  <li><b>Q array keeps the MATLAB parameters exactly</b>: pixel-based with a point count,
+    linear, log, combined linear (dQ1 / Q2 / dQ2 / Q3 / dQ3) and combined log–linear
+    (log Q2 + points, then dQ2 / Q3 / dQ3), including the “negative Q2 or Q3 ignores the
+    rest” rule — which the Python version will show as live validation text rather than a
+    red note you have to remember.</li>
+  <li><b>“Yaw” is displayed as “Pitch”</b>; the on-disk field stays <code>yaw</code> so
+    existing <code>.mat</code> files keep loading.</li>
+  <li><b>Maps go stale</b> when geometry or masks change after they were built, rather
+    than silently processing against the wrong map.</li>
+</ul>
+
+<h2>6 · Still to settle</h2>
+<ul class="notes">
+  <li>I moved <i>Abs int coeff</i>, <i>AbsIntStd</i> and <i>qStandard</i> out of
+    Corrections and into Absolute intensity, where they seem to belong. Say if that
+    splits something you think of as one step.</li>
+</ul>
+
+</div>
+</body>
+</html>
