@@ -1,6 +1,6 @@
 """The Background Subtraction tab -- background subtraction of averaged 1-D data (Phase 5).
 
-Up to 12 sample/background pairs, each with its own alpha and beta::
+Up to 20 sample/background pairs, each with its own alpha and beta::
 
     I_sub = I_sample - alpha * I_background - beta
 
@@ -33,11 +33,83 @@ from .curves import Curve, read_curve
 from .panel import PLOT_STYLES, CurvePlot
 from .subtract import bsub_path, scaled_background, subtract, write_bsub
 
-MAX_PAIRS = 12
+MAX_PAIRS = 20
 COL_USE, COL_SAMPLE, COL_BACKGROUND, COL_ALPHA, COL_BETA = range(5)
 
 #: The alpha slider: 0.8 to 1.2 in steps of 0.0001.
 SLIDER_MIN, SLIDER_MAX, SLIDER_STEP = 0.8, 1.2, 0.0001
+#: Values labelled under the slider (with tick marks).
+SLIDER_LABELS = (0.8, 0.9, 1.0, 1.1, 1.2)
+
+
+class SliderScale(QtWidgets.QWidget):
+    """Labels drawn under a horizontal slider exactly where the handle's
+    centre is for each value.
+
+    Labels in a plain row of QLabels only line up by luck: the slider's usable
+    groove is shorter than the widget by the handle's width, and the style
+    decides the margins.  Here the positions come from the style itself
+    (``QStyle.sliderPositionFromValue`` over the handle's travel).
+    """
+
+    def __init__(self, slider: QtWidgets.QSlider, labels: list[tuple[int, str]], parent=None) -> None:
+        super().__init__(parent)
+        self.slider = slider
+        self.labels = labels
+        self.setMinimumHeight(self.fontMetrics().height() + 2)
+
+    @staticmethod
+    def style_option(slider: QtWidgets.QSlider) -> QtWidgets.QStyleOptionSlider:
+        """The slider's style option, filled in here: ``QSlider.initStyleOption``
+        is protected, and calling it from outside crashes PyQt6 on Windows."""
+        option = QtWidgets.QStyleOptionSlider()
+        option.initFrom(slider)
+        option.subControls = QtWidgets.QStyle.SubControl.SC_None
+        option.activeSubControls = QtWidgets.QStyle.SubControl.SC_None
+        option.orientation = slider.orientation()
+        option.minimum = slider.minimum()
+        option.maximum = slider.maximum()
+        option.tickPosition = slider.tickPosition()
+        option.tickInterval = slider.tickInterval()
+        option.upsideDown = slider.invertedAppearance() != (
+            slider.orientation() == QtCore.Qt.Orientation.Vertical)
+        option.direction = slider.layoutDirection()
+        option.sliderPosition = slider.sliderPosition()
+        option.sliderValue = slider.value()
+        option.singleStep = slider.singleStep()
+        option.pageStep = slider.pageStep()
+        return option
+
+    def label_positions(self) -> list[tuple[float, str]]:
+        """(x centre in this widget's coordinates, text) for each label."""
+        option = self.style_option(self.slider)
+        style = self.slider.style()
+        groove = style.subControlRect(QtWidgets.QStyle.ComplexControl.CC_Slider, option,
+                                      QtWidgets.QStyle.SubControl.SC_SliderGroove, self.slider)
+        handle = style.subControlRect(QtWidgets.QStyle.ComplexControl.CC_Slider, option,
+                                      QtWidgets.QStyle.SubControl.SC_SliderHandle, self.slider)
+        travel = groove.width() - handle.width()
+        # The slider's left edge in this widget's coordinates (siblings, so
+        # through screen coordinates -- mapTo() needs an ancestor).
+        offset = self.slider.mapToGlobal(QtCore.QPoint(0, 0)).x() - self.mapToGlobal(QtCore.QPoint(0, 0)).x()
+        positions = []
+        for value, text in self.labels:
+            pixel = QtWidgets.QStyle.sliderPositionFromValue(self.slider.minimum(), self.slider.maximum(),
+                                                             value, travel, option.upsideDown)
+            positions.append((offset + groove.x() + pixel + handle.width() / 2, text))
+        return positions
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
+        from ..viewer.qtcompat import QtGui
+
+        painter = QtGui.QPainter(self)
+        metrics = self.fontMetrics()
+        for x, text in self.label_positions():
+            width = metrics.horizontalAdvance(text)
+            left = int(round(x - width / 2))
+            left = max(0, min(left, self.width() - width))      # keep the end labels inside
+            painter.drawText(left, metrics.ascent() + 1, text)
+        painter.end()
 
 MESSAGE_COLOURS = {"warn": "#c86400", "error": "#c8281e"}
 
@@ -209,9 +281,13 @@ class SubtractPanel(QtWidgets.QWidget):
         self.slider.setRange(0, round((SLIDER_MAX - SLIDER_MIN) / SLIDER_STEP))
         self.slider.setToolTip(f"Fine α, {SLIDER_MIN}–{SLIDER_MAX}; the plot follows")
         self.slider.valueChanged.connect(self._on_slider)
+        # Tick marks at the labelled values; the labels are drawn exactly under them.
+        self.slider.setTickPosition(QtWidgets.QSlider.TickPosition.TicksBelow)
+        self.slider.setTickInterval(round(0.1 / SLIDER_STEP))
         adjust.addWidget(self.slider)
-        adjust.addWidget(self._row(QtWidgets.QLabel(f"{SLIDER_MIN}"), QtWidgets.QLabel("1.0"),
-                                   QtWidgets.QLabel(f"{SLIDER_MAX}")))
+        self.slider_scale = SliderScale(self.slider, [
+            (round((value - SLIDER_MIN) / SLIDER_STEP), f"{value:.1f}") for value in SLIDER_LABELS])
+        adjust.addWidget(self.slider_scale)
         adjust.addWidget(self._button("Use this α and β for all rows", self.copy_parameters_to_all))
         layout.addWidget(adjust_group)
 

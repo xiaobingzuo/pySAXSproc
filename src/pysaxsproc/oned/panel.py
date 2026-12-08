@@ -77,6 +77,8 @@ PICK_DISTANCE_PX = 8
 #: While plotting takes longer than this (s), the window is kept responsive --
 #: events are processed between curves, so Stop plotting and the tick boxes work.
 PLOT_EVENTS_INTERVAL_S = 0.15
+#: Auto-update of the measurement list (a Log file still being written), s.
+AUTO_UPDATE_INTERVAL_S = 30
 
 #: Longest legend; beyond it the last entry reads "... and N more".
 LEGEND_MAX_ENTRIES = 40
@@ -293,6 +295,12 @@ class OneDPanel(QtWidgets.QWidget):
         self._plot_started = 0.0
         self._last_events = 0.0
         self.plot_stopped = False          # the last plot was cut short by Stop plotting
+        #: What the list was read from, for Update list: ("log", path),
+        #: ("folder", folder) or ("root", measurement folder).
+        self._source_kind: tuple[str, str] | None = None
+        self._auto_timer = QtCore.QTimer(self)
+        self._auto_timer.setInterval(AUTO_UPDATE_INTERVAL_S * 1000)
+        self._auto_timer.timeout.connect(lambda: self.update_list(quiet=True))
 
         self.plot = CurvePlot()
         self.plot.curve_picked.connect(self._on_curve_picked)
@@ -357,6 +365,18 @@ class OneDPanel(QtWidgets.QWidget):
                          "Processed, to merge averaged SAXS and WAXS. A measurement folder "
                          "holding SAXS/Averaged works too."),
         ))
+        self._update_button = self._button(
+            "Update list", self.update_list,
+            "Read the Log file (or folder) again and add new measurements and shots -- "
+            "ticks, averages and merges are kept")
+        self._update_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_BrowserReload))
+        self._update_button.setEnabled(False)
+        self._auto_update_check = QtWidgets.QCheckBox(f"Auto-update ({AUTO_UPDATE_INTERVAL_S} s)")
+        self._auto_update_check.setToolTip("Update the list every "
+                                           f"{AUTO_UPDATE_INTERVAL_S} s while a measurement is running")
+        self._auto_update_check.setEnabled(False)
+        self._auto_update_check.toggled.connect(self._on_auto_update)
+        layout.addWidget(self._row(self._update_button, self._auto_update_check))
         self._source_label = QtWidgets.QLabel("No Log file loaded.")
         self._source_label.setWordWrap(True)
         layout.addWidget(self._source_label)
@@ -526,6 +546,7 @@ class OneDPanel(QtWidgets.QWidget):
         self._set_source(os.path.dirname(os.path.abspath(path)),
                          [entry.stem for entry in entries],
                          f"Log: {path}" + (f" ({beamline})" if beamline else ""))
+        self._remember_source("log", path)
         return True
 
     def _on_open_folder(self) -> None:
@@ -547,6 +568,7 @@ class OneDPanel(QtWidgets.QWidget):
             self.dates = {}
             self._set_source(folder, names, f"Folder: {folder} ({len(names)} files)",
                              folders=DataFolders.single_folder(folder))
+            self._remember_source("folder", folder)
             return True
         return self._load_measurement_root(folder)
 
@@ -561,7 +583,95 @@ class OneDPanel(QtWidgets.QWidget):
             return False
         self.dates = {}
         self._set_source(root, stems, f"Folder: {root} (no Log file)")
+        self._remember_source("root", root)
         return True
+
+    # -- updating the list (a Log file still being written) -----------------------
+
+    def _remember_source(self, kind: str, path: str) -> None:
+        self._source_kind = (kind, path)
+        self._update_button.setEnabled(True)
+        self._auto_update_check.setEnabled(True)
+
+    def _on_auto_update(self, on: bool) -> None:
+        if on:
+            self._auto_timer.start()
+        else:
+            self._auto_timer.stop()
+
+    def _read_source(self) -> tuple[list[str], dict[str, str], str] | None:
+        """(stems, dates, description) read again from the current source."""
+        kind, path = self._source_kind
+        if kind == "log":
+            entries, beamline = parse_log(path)
+            return ([e.stem for e in entries], {e.stem: e.date for e in entries},
+                    f"Log: {path}" + (f" ({beamline})" if beamline else ""))
+        if kind == "folder":
+            names = files_in_folder(path)
+            return names, {}, f"Folder: {path} ({len(names)} files)"
+        folders = self.folders or DataFolders.defaults(path)
+        stems = stems_in_folder(folders.saxs) + [s for s in stems_in_folder(folders.pe) if s[:1].upper() == "P"]
+        return stems, {}, f"Folder: {path} (no Log file)"
+
+    def update_list(self, quiet: bool = False) -> tuple[int, int]:
+        """Read the Log file (or folder) again and add what is new.
+
+        Kept: ticked shots, expanded measurements, the filter, the folders as
+        edited, averages and merges, and every curve already read.  A
+        measurement whose shots were all ticked gets its new shots ticked too.
+        Returns (new measurements, new shots).
+        """
+        if self._source_kind is None:
+            return 0, 0
+        try:
+            read = self._read_source()
+        except OSError as exc:
+            if not quiet:
+                self._report("Update list", [("error", f"cannot read {self._source_kind[1]}: {exc}")])
+            return 0, 0
+        stems, dates, description = read
+        old_shots = {key: list(shots) for key, shots in
+                     ((m.key, m.shots) for m in self.measurements)}
+        old_stems = {stem for shots in old_shots.values() for stem in shots}
+        checked = self.checked_shots()
+        fully_checked = {key for key, stems_ in checked.items() if len(stems_) == len(old_shots.get(key, []))}
+        expanded = {self.tree.topLevelItem(i).data(0, ROLE_KEY) for i in range(self.tree.topLevelItemCount())
+                    if self.tree.topLevelItem(i).isExpanded()}
+        new_stems = [stem for stem in stems if stem not in old_stems]
+        if not new_stems and len(stems) == len(old_stems):
+            self.dates.update(dates)
+            if not quiet:
+                self._report("Update list", [("ok", "No new measurements or shots.")])
+            return 0, 0
+
+        # Curves that were missing before may exist now: forget the misses only.
+        self._cache = {path: curve for path, curve in self._cache.items() if curve is not None}
+        self.dates = dates or self.dates
+        self.measurements = group_measurements(stems)
+        self.source = description
+        self._source_label.setText(description)
+        self._fill_tree()
+        self._updating = True
+        try:
+            for index in range(self.tree.topLevelItemCount()):
+                top = self.tree.topLevelItem(index)
+                key = top.data(0, ROLE_KEY)
+                ticked = set(checked.get(key, []))
+                for child_index in range(top.childCount()):
+                    child = top.child(child_index)
+                    stem = child.data(0, ROLE_STEM)
+                    if stem in ticked or (key in fully_checked and stem not in old_stems):
+                        child.setCheckState(0, QtCore.Qt.CheckState.Checked)
+                top.setExpanded(key in expanded)
+        finally:
+            self._updating = False
+        self._apply_filter()
+        new_measurements = len([m for m in self.measurements if m.key not in old_shots])
+        self.redraw()
+        message = f"{new_measurements} new measurement(s), {len(new_stems)} new shot(s)"
+        self._report("Update list", [("ok", message)])
+        self.status_message.emit(f"List updated: {message}")
+        return new_measurements, len(new_stems)
 
     def _set_source(self, root: str, stems: list[str], description: str,
                     folders: DataFolders | None = None) -> None:

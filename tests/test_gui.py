@@ -1045,6 +1045,69 @@ class TestOneDTab(unittest.TestCase):
         self.window.deleteLater()
         self.app.processEvents()
 
+    def _append_shot(self, stem, scale=1.0):
+        """A new shot arrives: its 1-D files are written and the Log gets a #Z line."""
+        from oned_data import Q_SAXS, Q_WAXS, _write, truth
+
+        _write(os.path.join(self.root, "SAXS", "Averaged", stem + ".dat"), Q_SAXS, truth(Q_SAXS, scale),
+               0.01 * truth(Q_SAXS, scale))
+        _write(os.path.join(self.root, "WAXS", "Averaged", "W" + stem[1:] + ".dat"), Q_WAXS,
+               truth(Q_WAXS, scale), 0.004 * np.ones_like(Q_WAXS))
+        with open(self.log, "a") as handle:
+            handle.write(f"#Z {stem}.tif 1.0 Tue Mar 01 11:00:00 2022 extra\n")
+
+    def test_update_list_adds_new_measurements_and_keeps_ticks(self):
+        from pysaxsproc.oned.panel import ROLE_KEY
+
+        self.assertFalse(self.tab._update_button.isEnabled())
+        self.assertTrue(self.tab.load_log(self.log))
+        self.assertTrue(self.tab._update_button.isEnabled())
+        # tick the whole test239 measurement and one buffer shot; expand test239
+        self.tab.set_checked(["Stest239_00028_00001", "Stest239_00028_00002", "Stest239_00028_00003",
+                              "Sbuffer_00029_00001"])
+        tops = {self.tab.tree.topLevelItem(i).data(0, ROLE_KEY): self.tab.tree.topLevelItem(i)
+                for i in range(self.tab.tree.topLevelItemCount())}
+        test_key = next(k for k in tops if "test239" in k)
+        tops[test_key].setExpanded(True)
+        self.tab.average_checked()
+        averages_before = dict(self.tab.averages)
+        self.assertEqual(self.tab.update_list(), (0, 0))
+        self.assertIn("No new measurements", self.tab.messages.toPlainText())
+
+        self._append_shot("Stest239_00028_00004")
+        self._append_shot("Snewsample_00031_00001", 0.6)
+        self.assertEqual(self.tab.update_list(), (1, 2))
+        checked = self.tab.checked_shots()
+        self.assertIn("Stest239_00028_00004", checked[test_key])     # whole measurement was ticked
+        buffer_key = next(k for k in checked if "buffer" in k)
+        self.assertEqual(checked[buffer_key], ["Sbuffer_00029_00001"])  # partial tick kept as it was
+        self.assertFalse(any("newsample" in k for k in checked))        # a new measurement is not ticked
+        tops = {self.tab.tree.topLevelItem(i).data(0, ROLE_KEY): self.tab.tree.topLevelItem(i)
+                for i in range(self.tab.tree.topLevelItemCount())}
+        self.assertTrue(tops[test_key].isExpanded())
+        self.assertEqual(self.tab.tree.topLevelItemCount(), 4)
+        self.assertEqual(self.tab.averages.keys(), averages_before.keys())  # averages kept
+        self.assertIn("Stest239_00028_00004", self.tab.plotted)
+        self.assertIn("1 new measurement(s), 2 new shot(s)", self.tab.messages.toPlainText())
+
+    def test_auto_update_timer(self):
+        self.assertTrue(self.tab.load_log(self.log))
+        self.tab._auto_update_check.setChecked(True)
+        self.assertTrue(self.tab._auto_timer.isActive())
+        self._append_shot("Snewsample_00031_00001")
+        self.tab._auto_timer.timeout.emit()                 # as if 30 s had passed
+        self.assertEqual(self.tab.tree.topLevelItemCount(), 4)
+        self.tab._auto_update_check.setChecked(False)
+        self.assertFalse(self.tab._auto_timer.isActive())
+
+    def test_update_list_for_an_opened_folder(self):
+        folder = os.path.join(self.root, "SAXS", "Averaged")
+        self.assertTrue(self.tab.load_folder(folder))
+        before = sum(len(m.shots) for m in self.tab.measurements)
+        self._append_shot("Snewsample_00031_00001")
+        self.tab.update_list()
+        self.assertEqual(sum(len(m.shots) for m in self.tab.measurements), before + 1)
+
     def test_stop_plotting_keeps_what_is_drawn(self):
         from pysaxsproc.oned import panel as oned_panel
         from pysaxsproc.viewer.qtcompat import QtCore
@@ -1543,10 +1606,32 @@ class TestSubtractTab(unittest.TestCase):
         self.assertFalse(self.tab._show_scaled.isEnabled())
         self.assertFalse(any("×" in label for label in self.tab.plotted))
 
+    def test_alpha_scale_labels_sit_under_the_handle(self):
+        from pysaxsproc.oned.subtract_panel import SLIDER_LABELS, SliderScale
+        from pysaxsproc.viewer.qtcompat import QtCore, QtWidgets
+
+        self.window.resize(1400, 900)
+        self.app.processEvents()
+        slider, scale = self.tab.slider, self.tab.slider_scale
+        positions = scale.label_positions()
+        self.assertEqual([text for _x, text in positions], [f"{v:.1f}" for v in SLIDER_LABELS])
+        for (x, _text), (value, _label) in zip(positions, scale.labels):
+            slider.setValue(value)
+            option = SliderScale.style_option(slider)
+            handle = slider.style().subControlRect(QtWidgets.QStyle.ComplexControl.CC_Slider, option,
+                                                   QtWidgets.QStyle.SubControl.SC_SliderHandle, slider)
+            centre = slider.mapToGlobal(handle.center()).x() - scale.mapToGlobal(QtCore.QPoint(0, 0)).x()
+            self.assertLessEqual(abs(x - centre), 1.0)
+        self.assertEqual(slider.tickPosition(), QtWidgets.QSlider.TickPosition.TicksBelow)
+
     def test_save_with_nothing_warns_and_too_many_samples(self):
         self.assertEqual(self.tab.save_all(), [])
         self.assertIn("No row", self.tab.messages.toPlainText())
-        self.assertEqual(self.tab.load_samples(self.samples * 5), 12)
+        from pysaxsproc.oned.subtract_panel import MAX_PAIRS
+
+        self.assertEqual(MAX_PAIRS, 20)
+        self.assertEqual(self.tab.table.rowCount(), 20)
+        self.assertEqual(self.tab.load_samples(self.samples * 7), 20)
         self.assertIn("not loaded", self.tab.messages.toPlainText())
         self.tab.clear_all()
         self.assertEqual(self.tab.active_rows(), [])

@@ -60,7 +60,7 @@ was an explicit decision — see the architecture decision log in `PROGRESS.md`.
 Mask, 2D → 1D, 1D Process (averaging and SAXS/WAXS merging), Background Subtraction and
 1D Batch Process (batch SAXS/WAXS processing with ATSAS analysis and a Word report).
 
-313 tests pass, including offscreen tests that drive the real Qt widgets. The maths is
+317 tests pass, including offscreen tests that drive the real Qt widgets. The maths is
 checked against numbers MATLAB itself produced: a saved session's ring points, q map,
 correction map and q-index map. The averaging matches a line-by-line transcription of
 MATLAB's C code.
@@ -131,7 +131,7 @@ pySAXSproc/
 │   └── app.py            ← main window tying the panels together
 ├── testdata/             ← synthetic test image + MATLAB reference fixture
 ├── tools/                ← diagnose_qt.py, make_matlab_reference.py, measure_gain.py
-└── tests/                ← 313 tests; python -I -m unittest discover -s tests
+└── tests/                ← 317 tests; python -I -m unittest discover -s tests
 ```
 
 `model/`, `io/`, `viewer/scaling.py`, and everything in `calibration/` and
@@ -527,6 +527,15 @@ WAXS twin is the same name starting with `W`; PE-detector shots start with `P`.
 The list shows each measurement with its shots underneath, plus the date from the
 Log. The *Filter* box keeps measurements whose name contains all the words you type.
 
+**Update list** re-reads the Log file (or folder) — for a Log that is still being
+written during an experiment — and adds the new measurements and shots. Everything
+else stays: ticked shots, expanded measurements, the filter, the folders as you edited
+them, averages and merges, and curves already read (only new files are read; a file
+that was missing before is tried again). If all shots of a measurement were ticked, its
+new shots are ticked too; new measurements arrive unticked. The Messages box says how
+many measurements and shots are new. Tick **Auto-update (30 s)** to have this happen by
+itself every 30 seconds.
+
 **2. Folders.** The defaults are relative to the Log file's folder, and any of them
 can be changed:
 - input: `SAXS/Averaged`, `WAXS/Averaged`, `PE/Averaged`;
@@ -622,12 +631,13 @@ The **Background Subtraction** tab removes a background (buffer, solvent, empty 
 
 α is normally close to 1 and β close to 0 (the defaults are 1 and 0).
 
-1. **Load samples…** — choose up to 12 sample files; they fill the empty rows in order.
+1. **Load samples…** — choose up to 20 sample files; they fill the empty rows in order.
 2. **Background for all…** — one background for every row with a sample. Use
    **Sample for row…** / **Background for row…** to set a single row (select it first).
 3. Type α and β in each row. The **Adjust α** slider changes the selected row's α
-   finely between 0.8 and 1.2, and the plot follows as you drag. **Use this α and β
-   for all rows** copies them to every row.
+   finely between 0.8 and 1.2 (labelled every 0.1, with tick marks, exactly under the
+   handle's position), and the plot follows as you drag. **Use this α and β for all
+   rows** copies them to every row.
 4. The plot shows, per row in its own colour: the sample (thin solid), the background
    (dashed) and the subtracted curve (thick). Untick *Sample*, *Background* or
    *Subtracted* to hide a kind. With exactly **one** row in use, tick
