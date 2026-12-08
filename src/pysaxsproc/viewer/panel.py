@@ -28,6 +28,7 @@ from ..model.session import Session
 from .browser import FileBrowser
 from .canvas import ImageCanvas
 from .qtcompat import QtCore, QtWidgets
+from .typed_spin import TypedSpinBox
 from .scaling import COLORMAPS, DEFAULT_LIMITS, DEFAULT_SCALING, SCALINGS
 
 
@@ -36,6 +37,11 @@ class ViewerPanel(QtWidgets.QWidget):
 
     #: Emitted with a human-readable message for the main window's status bar.
     status_message = QtCore.pyqtSignal(str)
+    #: "Frame index = 34/202" (or "" with no image), for the status bar.
+    frame_text = QtCore.pyqtSignal(str)
+
+    #: Play: time per frame (ms) when stepping through a stack automatically.
+    PLAY_INTERVAL_MS = 250
 
     def __init__(self, session: Session, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -62,9 +68,20 @@ class ViewerPanel(QtWidgets.QWidget):
         # already emit view_changed.
         self.canvas.view_changed.connect(self._on_view_changed)
 
+        # The image, with the frame bar above it (browse the frames of a stack).
+        centre = QtWidgets.QWidget()
+        centre_layout = QtWidgets.QVBoxLayout(centre)
+        centre_layout.setContentsMargins(0, 0, 0, 0)
+        centre_layout.setSpacing(2)
+        centre_layout.addWidget(self._build_frame_bar())
+        centre_layout.addWidget(self.canvas, 1)
+        self._play_timer = QtCore.QTimer(self)
+        self._play_timer.setInterval(self.PLAY_INTERVAL_MS)
+        self._play_timer.timeout.connect(self._on_play_tick)
+
         splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
         splitter.addWidget(self.browser)
-        splitter.addWidget(self.canvas)
+        splitter.addWidget(centre)
         splitter.addWidget(controls)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -79,6 +96,45 @@ class ViewerPanel(QtWidgets.QWidget):
         self._update_frame_controls()
 
     # -- construction ------------------------------------------------------
+
+    def _build_frame_bar(self) -> QtWidgets.QWidget:
+        """⏮ ‹ [frame] / N › ⏭ ▶ -- browse the 2-D frames of a stack (e.g. an
+        HDF5 file with 202 images), as SAXSimageviewer's arrow buttons do."""
+        bar = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(bar)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(2)
+        style = self.style()
+        icons = QtWidgets.QStyle.StandardPixmap
+
+        def tool(icon, tooltip, handler):
+            button = QtWidgets.QToolButton()
+            button.setIcon(style.standardIcon(icon))
+            button.setToolTip(tooltip)
+            button.setAutoRaise(True)
+            button.clicked.connect(handler)
+            layout.addWidget(button)
+            return button
+
+        layout.addWidget(QtWidgets.QLabel("Frame"))
+        self.first_frame_button = tool(icons.SP_MediaSkipBackward, "First frame", lambda: self.go_to_frame(0))
+        self.previous_frame_button = tool(icons.SP_ArrowLeft, "Previous frame (Page Up)",
+                                          lambda: self.step_frame(-1))
+        self._frame_spin = TypedSpinBox()
+        self._frame_spin.setRange(1, 1)
+        self._frame_spin.setKeyboardTracking(False)
+        self._frame_spin.setFixedWidth(64)
+        self._frame_spin.setToolTip("Type a frame number and press Enter")
+        self._frame_spin.valueChanged.connect(self._on_frame_spin)
+        layout.addWidget(self._frame_spin)
+        self._frame_count_label = QtWidgets.QLabel("/ 1")
+        layout.addWidget(self._frame_count_label)
+        self.next_frame_button = tool(icons.SP_ArrowRight, "Next frame (Page Down)", lambda: self.step_frame(1))
+        self.last_frame_button = tool(icons.SP_MediaSkipForward, "Last frame", lambda: self.go_to_frame(-1))
+        self.play_button = tool(icons.SP_MediaPlay, "Play: step through the frames (click again to pause)",
+                                self.toggle_play)
+        layout.addStretch(1)
+        return bar
 
     def _build_controls(self) -> QtWidgets.QWidget:
         panel = QtWidgets.QWidget()
@@ -456,6 +512,48 @@ class ViewerPanel(QtWidgets.QWidget):
             return
         self._session.set_frame(value)
 
+    def _on_frame_spin(self, value: int) -> None:
+        if self._suppress_depth:
+            return
+        self._session.set_frame(value - 1)
+
+    # -- frame browsing ------------------------------------------------------
+
+    def n_frames(self) -> int:
+        image = self._session.image
+        return image.n_frames if image else 1
+
+    def go_to_frame(self, index: int) -> None:
+        """Show frame ``index`` (0-based; -1 = the last)."""
+        if self._session.image is None:
+            return
+        self._session.set_frame(index if index >= 0 else self.n_frames() + index)
+
+    def step_frame(self, delta: int) -> None:
+        """Previous (-1) / next (+1) frame of the stack; stays at the ends."""
+        if self._session.image is None:
+            return
+        self._session.set_frame(self._session.frame_index + delta)
+
+    def toggle_play(self) -> None:
+        if self._play_timer.isActive():
+            self.stop_play()
+        elif self.n_frames() > 1:
+            if self._session.frame_index >= self.n_frames() - 1:
+                self.go_to_frame(0)            # from the end: start again
+            self._play_timer.start()
+            self.play_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_MediaPause))
+
+    def stop_play(self) -> None:
+        self._play_timer.stop()
+        self.play_button.setIcon(self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_MediaPlay))
+
+    def _on_play_tick(self) -> None:
+        if self._session.image is None or self._session.frame_index >= self.n_frames() - 1:
+            self.stop_play()
+            return
+        self.step_frame(1)
+
     def _on_offset_changed(self, value: float) -> None:
         if self._suppress_depth:
             return
@@ -466,6 +564,7 @@ class ViewerPanel(QtWidgets.QWidget):
 
     def _on_session_event(self, event: str) -> None:
         if event == EVENT_IMAGE_LOADED:
+            self.stop_play()
             # The offset was typed for the previous file; keeping it would
             # silently subtract it from this one.
             self._session.geometry.offset = 0.0
@@ -542,6 +641,20 @@ class ViewerPanel(QtWidgets.QWidget):
             self._frame_slider.setValue(self._session.frame_index)
 
         self._frame_label.setText(f"frame {self._session.frame_index + 1} / {frames}")
+
+        # The frame bar above the image: always there, active for a stack.
+        with self._suppressed():
+            self._frame_spin.setRange(1, max(1, frames))
+            self._frame_spin.setValue(self._session.frame_index + 1)
+        self._frame_count_label.setText(f"/ {frames}")
+        at_start = self._session.frame_index <= 0
+        at_end = self._session.frame_index >= frames - 1
+        for button, enabled in ((self.first_frame_button, not at_start), (self.previous_frame_button, not at_start),
+                                (self.next_frame_button, not at_end), (self.last_frame_button, not at_end),
+                                (self.play_button, frames > 1)):
+            button.setEnabled(enabled and frames > 1)
+        self._frame_spin.setEnabled(frames > 1)
+        self.frame_text.emit(f"Frame index = {self._session.frame_index + 1}/{frames}" if image else "")
 
     def _update_title(self) -> None:
         """Caption the image with its file name (and frame, for a stack)."""

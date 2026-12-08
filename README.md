@@ -60,7 +60,7 @@ was an explicit decision — see the architecture decision log in `PROGRESS.md`.
 Mask, 2D → 1D, 1D Process (averaging and SAXS/WAXS merging), Background Subtraction and
 1D Batch Process (batch SAXS/WAXS processing with ATSAS analysis and a Word report).
 
-294 tests pass, including offscreen tests that drive the real Qt widgets. The maths is
+313 tests pass, including offscreen tests that drive the real Qt widgets. The maths is
 checked against numbers MATLAB itself produced: a saved session's ring points, q map,
 correction map and q-index map. The averaging matches a line-by-line transcription of
 MATLAB's C code.
@@ -131,7 +131,7 @@ pySAXSproc/
 │   └── app.py            ← main window tying the panels together
 ├── testdata/             ← synthetic test image + MATLAB reference fixture
 ├── tools/                ← diagnose_qt.py, make_matlab_reference.py, measure_gain.py
-└── tests/                ← 294 tests; python -I -m unittest discover -s tests
+└── tests/                ← 313 tests; python -I -m unittest discover -s tests
 ```
 
 `model/`, `io/`, `viewer/scaling.py`, and everything in `calibration/` and
@@ -233,12 +233,26 @@ recompute them from each image instead, or press **Auto scale now** for a one-sh
 both use the 1st and 99.5th percentiles of the non-zero pixels, which keeps the direct
 beam and hot pixels from washing out the pattern. Changing the scale while Auto is off
 leaves your limits alone, so switching log → linear will look dark until you rescale.
-The mouse follows SAXSimageviewer: **hold the right button to pan**, **drag with the
-left button to zoom** to the box you draw, and **scroll** to zoom in and out about the
-cursor. A plain left *click* (no drag) picks a pixel rather than zooming — that is how a
-beam centre gets set — so the two are told apart on release by whether the pointer moved
-more than a few pixels. The matplotlib toolbar's own zoom and pan modes still work; while
-one of them is active it owns the mouse and these bindings stand aside.
+**Zoom, pan and full image** work the same on every image page (Image Viewer,
+Calibration, Mask, 2D → 1D):
+
+| | Mouse | Buttons (beside the toolbar) | Keys (click the image first) |
+|---|---|---|---|
+| Zoom in / out | scroll wheel, about the cursor | **＋** / **－** | **+** / **−** |
+| Zoom to a region | drag a box with the left button | | |
+| Pan | drag with the right *or* middle button | | arrow keys |
+| Full image | middle-click | **Full** (or the toolbar's Home) | **F** or Home |
+| Previous view | | **Back** | Backspace |
+
+Zooming out — with the wheel, **－** or **−** — stops at the full image, so you can't
+lose the image by zooming out too far. A plain left *click* (no drag) picks a pixel
+rather than zooming — that is how a beam centre gets set, and how the mask tools
+draw — so the two are told apart on release by whether the pointer moved more than a
+few pixels. The ⓘ next to the buttons lists all of this.
+
+The matplotlib toolbar's own zoom (magnifier) and pan (hand) modes still work. While
+one is on it owns the mouse, so clicks don't pick pixels or draw. **Esc**, or any of the
+Full / ＋ / － / Back buttons, switches it off.
 
 The file name is shown above the image, with the frame number appended for a stack.
 
@@ -252,7 +266,26 @@ type a range directly. **Full range** goes back to the whole detector.
 
 Offset
 subtraction and a bad-pixel mask file can be applied from the Corrections group.
-Multiframe HDF5 stacks get a frame slider.
+
+**Browsing the frames of a stack.** An HDF5 file can hold many 2-D images (an Eiger
+file such as `w8_0068_00001.h5` has 202). The **frame bar** above the image steps
+through them, like SAXSimageviewer's `<` `>` buttons:
+
+- ⏮ first frame, ‹ previous, › next, ⏭ last;
+- the frame number box: type a number and press Enter to jump there; `/ 202` shows the
+  total;
+- ▶ **Play** steps through the frames by itself, about 4 per second, and stops at the
+  last; click again to pause. Opening another image stops it.
+- **Page Up / Page Down** step frames too (Navigate menu; Ctrl+← / Ctrl+→ still step
+  through files).
+
+The bottom-right of the status bar shows **Frame index = 34/202**. The side panel keeps
+a slider for scrubbing quickly. For a single image the bar shows 1 / 1 and its buttons
+are off.
+
+Stacks are read **one frame at a time**, when that frame is shown, and the last few
+frames are kept. Opening the 202-frame file now takes milliseconds instead of 2.8 s and
+4 GB of memory. A step takes about 0.2 s, mostly drawing the 2.5-megapixel image.
 
 Coordinates in the status bar are **1-based**, matching MATLAB, so a beam centre read
 off the screen can be compared directly against an existing `.mat` calibration file.

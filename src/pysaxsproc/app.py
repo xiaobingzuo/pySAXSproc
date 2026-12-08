@@ -57,6 +57,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.viewer = ViewerPanel(self.session)
         self.viewer.status_message.connect(self._show_status)
+        # "Frame index = 34/202" at the bottom right, as in SAXSimageviewer.
+        self.frame_status = QtWidgets.QLabel("")
 
         self.calibration = CalibrationPanel(self.session)
         self.calibration.status_message.connect(self._show_status)
@@ -88,6 +90,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self._build_menus()
         self.statusBar().showMessage("Ready")
+        self.statusBar().addPermanentWidget(self.frame_status)
+        self.viewer.frame_text.connect(self.frame_status.setText)
 
         # The home folder: set by File > Set Home Folder, remembered between runs.
         self.viewer.browser.folder_opened.connect(self.set_home_directory)
@@ -145,6 +149,17 @@ class MainWindow(QtWidgets.QMainWindow):
         previous_action.setShortcut("Ctrl+Left")
         previous_action.triggered.connect(lambda: self.viewer.step_file(-1))
         navigate_menu.addAction(previous_action)
+
+        navigate_menu.addSeparator()
+        next_frame_action = QtGui.QAction("Next &frame (in a stack)", self)
+        next_frame_action.setShortcut("PgDown")
+        next_frame_action.triggered.connect(lambda: self.viewer.step_frame(1))
+        navigate_menu.addAction(next_frame_action)
+
+        previous_frame_action = QtGui.QAction("Previous f&rame (in a stack)", self)
+        previous_frame_action.setShortcut("PgUp")
+        previous_frame_action.triggered.connect(lambda: self.viewer.step_frame(-1))
+        navigate_menu.addAction(previous_frame_action)
 
     def _show_status(self, message: str) -> None:
         self.statusBar().showMessage(message or "Ready")

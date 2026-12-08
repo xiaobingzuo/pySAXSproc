@@ -2,11 +2,18 @@
 
 ``h5py`` is imported lazily so that the rest of the package (and its tests)
 work in environments where h5py is not installed.
+
+Multi-frame stacks are not read into memory: :func:`read_image` returns a
+:class:`LazyStack` that reads a frame from the file when it is asked for
+(and keeps the last few).  A 202-frame Eiger file (1679 x 1475) would
+otherwise take 4 GB as float64 and seconds to open, every time one steps to
+the next file.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections import OrderedDict
+from typing import Any, Callable
 
 import numpy as np
 
@@ -152,6 +159,88 @@ def sniff(path: str) -> BeamlineLayout:
         return detect_layout(H5pyProbe(handle))
 
 
+class LazyStack:
+    """The frames of a 3-D HDF5 dataset, read one at a time on demand.
+
+    Looks enough like a ``(n_frames, rows, cols)`` float64 array for
+    :class:`~pysaxsproc.model.session.LoadedImage`: ``ndim``, ``shape``,
+    ``dtype``, ``len()``, ``stack[i]`` (one frame), and ``np.asarray(stack)``
+    (everything -- only when really needed).  ``transforms`` are applied to
+    each frame after reading (display orientation, image operation).
+
+    The file is opened for each read (a few ms), not kept open: an open
+    handle would lock the file on Windows.
+    """
+
+    ndim = 3
+    dtype = np.dtype(np.float64)
+
+    def __init__(self, path: str, entry: str, shape: tuple[int, int, int],
+                 transforms: tuple[Callable[[np.ndarray], np.ndarray], ...] = (),
+                 cache_size: int = 4) -> None:
+        self.path = path
+        self.entry = entry
+        self._raw_shape = tuple(int(n) for n in shape)
+        self.transforms = tuple(transforms)
+        self.cache_size = cache_size
+        self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
+        self._shape: tuple[int, int, int] | None = None
+
+    def with_transform(self, transform: Callable[[np.ndarray], np.ndarray]) -> "LazyStack":
+        """A new stack whose frames also go through ``transform``."""
+        return LazyStack(self.path, self.entry, self._raw_shape, self.transforms + (transform,),
+                         self.cache_size)
+
+    @property
+    def shape(self) -> tuple[int, int, int]:
+        if self._shape is None:
+            if not self.transforms:
+                self._shape = self._raw_shape
+            else:                       # a transform may swap the axes (transpose)
+                self._shape = (self._raw_shape[0],) + self[0].shape
+        return self._shape
+
+    def __len__(self) -> int:
+        return self._raw_shape[0]
+
+    def _read(self, index: int) -> np.ndarray:
+        h5py = _require_h5py()
+        with h5py.File(self.path, "r") as handle:
+            frame = np.asarray(handle[self.entry][index], dtype=np.float64)
+        for transform in self.transforms:
+            frame = transform(frame)
+        return np.ascontiguousarray(frame)
+
+    def frame(self, index: int) -> np.ndarray:
+        n = len(self)
+        if index < 0:
+            index += n
+        if not 0 <= index < n:
+            raise IndexError(f"frame {index} out of range (0..{n - 1})")
+        if index in self._cache:
+            self._cache.move_to_end(index)
+            return self._cache[index]
+        frame = self._read(index)
+        self._cache[index] = frame
+        while len(self._cache) > self.cache_size:
+            self._cache.popitem(last=False)
+        return frame
+
+    def __getitem__(self, key):
+        if isinstance(key, (int, np.integer)):
+            return self.frame(int(key))
+        return np.asarray(self)[key]     # anything fancier: the whole stack
+
+    def __array__(self, dtype=None, copy=None):
+        data = np.stack([self.frame(i) for i in range(len(self))])
+        return data if dtype is None else data.astype(dtype)
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state["_cache"] = OrderedDict()   # do not ship cached frames to other processes
+        return state
+
+
 def read_image(
     path: str,
     entry: str,
@@ -161,7 +250,8 @@ def read_image(
     """Read an image or image stack plus metadata from an HDF5 file.
 
     Returns ``(data, metadata)`` where ``data`` is 2-D for a single frame or
-    ``(n_frames, rows, cols)`` for a stack.
+    ``(n_frames, rows, cols)`` for a stack -- a :class:`LazyStack` that reads
+    frames on demand, so opening a big stack is instant.
 
     Axis-order note
     ---------------
@@ -178,18 +268,23 @@ def read_image(
                 f"HDF5 dataset {entry!r} not found in {path!r}. "
                 "The beamline layout may have been mis-detected."
             )
-        data = np.asarray(handle[entry][()], dtype=np.float64)
+        dataset = handle[entry]
+        if dataset.ndim == 3 and dataset.shape[0] > 1:
+            data = LazyStack(path, entry, dataset.shape)
+        else:
+            data = np.asarray(dataset[()], dtype=np.float64)
         metadata = read_metadata(handle, beamline)
 
     # Some writers store a single frame as a length-1 stack; collapse it so
     # downstream code does not have to special-case the difference.
-    if data.ndim == 3 and data.shape[0] == 1:
+    if isinstance(data, np.ndarray) and data.ndim == 3 and data.shape[0] == 1:
         data = data[0]
     return data, metadata
 
 
 __all__ = [
     "H5pyProbe",
+    "LazyStack",
     "lix_entry",
     "read_image",
     "read_metadata",

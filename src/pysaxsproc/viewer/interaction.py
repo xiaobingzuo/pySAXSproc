@@ -52,3 +52,40 @@ def zoom_limits(
 def ordered_span(a: float, b: float) -> tuple[float, float]:
     """The two values low-first, so a drag works in any direction."""
     return (a, b) if a <= b else (b, a)
+
+
+#: Zoom step of the zoom buttons and +/- keys (the wheel uses 0.8 / 1.25).
+ZOOM_STEP = 1.5
+#: Arrow keys pan by this fraction of the visible range.
+PAN_STEP = 0.1
+
+
+def zoom_view(view: tuple[float, float, float, float], factor: float,
+              centre: tuple[float, float] | None = None,
+              full: tuple[float, float, float, float] | None = None) -> tuple[float, float, float, float]:
+    """Zoom ``view`` = (x_min, x_max, y_min, y_max) by ``factor`` about
+    ``centre`` (default: the middle of the view).  ``factor < 1`` zooms in.
+
+    Zooming out never goes past the full image: once the new view would be at
+    least as large as ``full`` in both directions, ``full`` is returned --
+    so zooming out always ends on the whole image, never on a small picture
+    in a sea of empty axes.
+    """
+    x_min, x_max, y_min, y_max = view
+    if centre is None:
+        centre = ((x_min + x_max) / 2, (y_min + y_max) / 2)
+    x_low, x_high = zoom_limits((x_min, x_max), centre[0], factor)
+    y_low, y_high = zoom_limits((y_min, y_max), centre[1], factor)
+    if full is not None and factor > 1:
+        full_width, full_height = full[1] - full[0], full[3] - full[2]
+        if (x_high - x_low) >= full_width and (y_high - y_low) >= full_height:
+            return full
+    return (x_low, x_high, y_low, y_high)
+
+
+def pan_view(view: tuple[float, float, float, float], dx: float, dy: float) -> tuple[float, float, float, float]:
+    """Move ``view`` by fractions ``dx``, ``dy`` of its own width and height."""
+    x_min, x_max, y_min, y_max = view
+    shift_x, shift_y = dx * (x_max - x_min), dy * (y_max - y_min)
+    return (x_min + shift_x, x_max + shift_x, y_min + shift_y, y_max + shift_y)
+

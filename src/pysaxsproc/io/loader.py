@@ -130,6 +130,8 @@ def _load_hdf5(
 
 def _to_display_orientation(data: np.ndarray) -> np.ndarray:
     """Apply MATLAB's ``flipud``, per the module docstring."""
+    if isinstance(data, hdf5.LazyStack):
+        return data.with_transform(np.flipud)       # each frame, when it is read
     if data.ndim == 2:
         return np.flipud(data)
     if data.ndim == 3:
@@ -139,6 +141,8 @@ def _to_display_orientation(data: np.ndarray) -> np.ndarray:
 
 
 def _apply_operation(data: np.ndarray, operation: ImageOperation) -> np.ndarray:
+    if isinstance(data, hdf5.LazyStack):
+        return data.with_transform(operation.apply)
     if data.ndim == 2:
         return operation.apply(data)
     return np.stack([operation.apply(frame) for frame in data])

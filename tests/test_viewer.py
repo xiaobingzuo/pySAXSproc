@@ -372,6 +372,34 @@ class TestMouseInteractionMaths(unittest.TestCase):
         self.assertEqual(ordered_span(2.0, 5.0), (2.0, 5.0))
 
 
+class TestZoomAndPanMaths(unittest.TestCase):
+    FULL = (-0.5, 99.5, -0.5, 49.5)
+
+    def test_zoom_in_about_the_middle_and_a_point(self):
+        from pysaxsproc.viewer.interaction import zoom_view
+
+        self.assertEqual(zoom_view((0, 100, 0, 50), 0.5), (25.0, 75.0, 12.5, 37.5))
+        x0, x1, y0, y1 = zoom_view((0, 100, 0, 50), 0.5, centre=(80, 10))
+        self.assertAlmostEqual((80 - x0) / (x1 - x0), 0.8)   # the point keeps its place
+        self.assertAlmostEqual((10 - y0) / (y1 - y0), 0.2)
+
+    def test_zoom_out_stops_at_the_full_image(self):
+        from pysaxsproc.viewer.interaction import zoom_view
+
+        view = (40, 60, 20, 30)
+        for _ in range(20):
+            view = zoom_view(view, 1.5, full=self.FULL)
+        self.assertEqual(view, self.FULL)
+        # zooming in is not limited
+        self.assertLess(zoom_view(self.FULL, 0.5, full=self.FULL)[1] - zoom_view(self.FULL, 0.5, full=self.FULL)[0],
+                        100)
+
+    def test_pan_by_a_fraction_of_the_view(self):
+        from pysaxsproc.viewer.interaction import pan_view
+
+        self.assertEqual(pan_view((0, 100, 0, 50), 0.1, -0.2), (10.0, 110.0, -10.0, 40.0))
+
+
 class TestQtModulesAreWellFormed(unittest.TestCase):
     """Parse the Qt-dependent modules so syntax errors fail fast here too."""
 

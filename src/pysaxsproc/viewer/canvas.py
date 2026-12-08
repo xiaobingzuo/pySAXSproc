@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .interaction import is_drag, ordered_span, shift_limits, zoom_limits
+from .interaction import PAN_STEP, ZOOM_STEP, is_drag, ordered_span, pan_view, shift_limits, zoom_limits, zoom_view
 from .qtcompat import (
     Figure,
     FigureCanvasQTAgg,
@@ -20,6 +20,30 @@ from .scaling import (
     auto_limits,
     format_pixel_readout,
 )
+
+
+#: Shown in the canvas's view bar and its tooltip.
+VIEW_HELP = (
+    "Wheel: zoom about the cursor (zooming out stops at the full image)\n"
+    "Left-drag: zoom to a box   ·   Right-drag or middle-drag: pan\n"
+    "Middle-click: full image\n"
+    "Keys (click the image first): + / - zoom, F or Home: full image,\n"
+    "arrow keys: pan, Backspace: previous view, Esc: leave the toolbar's zoom/pan mode"
+)
+
+
+class _Toolbar(NavigationToolbar2QT):
+    """matplotlib's toolbar, with Home meaning "the full image".
+
+    matplotlib's Home returns to the first view it recorded, which can be an
+    earlier image's or the empty axes'; the canvas knows the image size."""
+
+    def __init__(self, canvas, parent, owner) -> None:
+        super().__init__(canvas, parent)
+        self._owner = owner
+
+    def home(self, *args) -> None:  # noqa: D401 - matplotlib API
+        self._owner.show_full()
 
 
 class ImageCanvas(QtWidgets.QWidget):
@@ -82,21 +106,147 @@ class ImageCanvas(QtWidgets.QWidget):
 
         # Mouse state.  Both are None unless a button is currently held.
         self._pan: tuple[float, float, tuple, tuple] | None = None
+        self._pan_button: int | None = None
+        self._pan_moved = False
         self._press: tuple[float, float] | None = None
         self._rubber_band = None
+        #: Earlier views, for Back (most recent last).
+        self._view_history: list[tuple[float, float, float, float]] = []
 
-        toolbar = NavigationToolbar2QT(self._canvas, self)
+        self.toolbar = _Toolbar(self._canvas, self, self)
+        # Keys reach the canvas once it is clicked (or tabbed to).
+        self._canvas.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+        self._canvas.setToolTip(VIEW_HELP)
+
+        bar = QtWidgets.QWidget()
+        bar_layout = QtWidgets.QHBoxLayout(bar)
+        bar_layout.setContentsMargins(0, 0, 0, 0)
+        bar_layout.setSpacing(2)
+        bar_layout.addWidget(self.toolbar)
+        bar_layout.addWidget(self._view_buttons())
+        bar_layout.addStretch(1)
+
+        bar.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(toolbar)
-        layout.addWidget(self._canvas)
+        layout.addWidget(bar)
+        layout.addWidget(self._canvas, 1)
 
         self._connect_view_callbacks()
         self._canvas.mpl_connect("motion_notify_event", self._on_motion)
         self._canvas.mpl_connect("button_press_event", self._on_press)
         self._canvas.mpl_connect("button_release_event", self._on_release)
         self._canvas.mpl_connect("scroll_event", self._on_scroll)
+        self._canvas.mpl_connect("key_press_event", self._on_key)
+
+    def _view_buttons(self) -> QtWidgets.QWidget:
+        """Full image / zoom in / zoom out / back, beside matplotlib's toolbar."""
+        box = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(box)
+        layout.setContentsMargins(6, 0, 0, 0)
+        layout.setSpacing(2)
+
+        def tool(text, tooltip, handler):
+            button = QtWidgets.QToolButton()
+            button.setText(text)
+            button.setToolTip(tooltip)
+            button.setAutoRaise(False)
+            button.clicked.connect(handler)
+            layout.addWidget(button)
+            return button
+
+        self.full_button = tool("Full", "Show the full image (F, Home, middle-click)", self.show_full)
+        self.zoom_in_button = tool("＋", "Zoom in (+, or the mouse wheel)", self.zoom_in)
+        self.zoom_out_button = tool("－", "Zoom out (-, or the mouse wheel); stops at the full image",
+                                    self.zoom_out)
+        self.back_button = tool("Back", "The previous view (Backspace)", self.back_view)
+        help_label = QtWidgets.QLabel(" ⓘ")
+        help_label.setToolTip(VIEW_HELP)
+        layout.addWidget(help_label)
+        return box
+
+    # -- view: zoom, pan, full image, back ------------------------------------
+
+    def _leave_toolbar_mode(self) -> None:
+        """Switch off the toolbar's zoom / pan mode if it is on -- while it is,
+        our clicks (picking, mask tools) are ignored."""
+        mode = str(getattr(self.toolbar, "mode", ""))
+        # Pan first: matplotlib calls its pan mode "pan/zoom".
+        if "pan" in mode:
+            self.toolbar.pan()
+        elif "zoom" in mode:
+            self.toolbar.zoom()
+
+    def _remember_view(self) -> None:
+        if self._raw is None:
+            return
+        view = self.view
+        if not self._view_history or self._view_history[-1] != view:
+            self._view_history.append(view)
+            del self._view_history[:-50]
+
+    def _show_view(self, view: tuple[float, float, float, float], remember: bool = True) -> None:
+        if remember:
+            self._remember_view()
+        self._axes.set_xlim(view[0], view[1])
+        self._axes.set_ylim(view[2], view[3])
+        self.toolbar.push_current()          # so the toolbar's back/forward know it too
+        self._canvas.draw_idle()
+
+    def show_full(self) -> None:
+        """Show the whole image (button, F / Home key, middle-click, toolbar Home)."""
+        self._leave_toolbar_mode()
+        full = self.full_view()
+        if full is None:
+            return
+        self._show_view(full)
+
+    def zoom_in(self) -> None:
+        self.zoom(1 / ZOOM_STEP)
+
+    def zoom_out(self) -> None:
+        self.zoom(ZOOM_STEP)
+
+    def zoom(self, factor: float, centre: tuple[float, float] | None = None) -> None:
+        """Zoom by ``factor`` (< 1 in) about ``centre`` (default: the middle of
+        the view); zooming out stops at the full image."""
+        self._leave_toolbar_mode()
+        if self._raw is None:
+            return
+        self._show_view(zoom_view(self.view, factor, centre, self.full_view()))
+
+    def pan(self, dx: float, dy: float) -> None:
+        """Move the view by fractions of its width / height (arrow keys)."""
+        if self._raw is None:
+            return
+        self._show_view(pan_view(self.view, dx, dy))
+
+    def back_view(self) -> None:
+        """Return to the view before the last zoom / pan / full image."""
+        self._leave_toolbar_mode()
+        while self._view_history:
+            view = self._view_history.pop()
+            if view != self.view:
+                self._show_view(view, remember=False)
+                return
+
+    def _on_key(self, event) -> None:
+        key = (event.key or "").lower()
+        if key == "escape":
+            self._leave_toolbar_mode()
+        elif key in ("+", "="):
+            self.zoom_in()
+        elif key in ("-", "_"):
+            self.zoom_out()
+        elif key in ("f", "home", "0"):
+            self.show_full()
+        elif key == "backspace":
+            self.back_view()
+        elif key in ("left", "right", "up", "down"):
+            dx = {"left": -PAN_STEP, "right": PAN_STEP}.get(key, 0.0)
+            dy = {"down": -PAN_STEP, "up": PAN_STEP}.get(key, 0.0)
+            self.pan(dx, dy)
 
     # -- public API --------------------------------------------------------
 
@@ -160,6 +310,8 @@ class ImageCanvas(QtWidgets.QWidget):
         if xlim is not None:
             self._axes.set_xlim(xlim)
             self._axes.set_ylim(ylim)
+        else:
+            self._view_history.clear()     # a new image: earlier views do not apply
 
         self._canvas.draw_idle()
 
@@ -443,15 +595,20 @@ class ImageCanvas(QtWidgets.QWidget):
     def _on_press(self, event) -> None:
         if self._toolbar_busy():
             return
+        if event.inaxes is self._axes:
+            self._canvas.setFocus()          # so + / - / F / arrow keys work
         if event.inaxes is not self._axes:
             # Outside the image: only a left click, and only when asked for.
             if not (self.clicks_outside_axes and event.button == 1 and self._raw is not None):
                 return
-        if event.button == 3:
-            # Limits are captured once, at press, and every motion event is
-            # applied to *those* -- accumulating per-event deltas instead
-            # drifts, because each one is measured against limits the
-            # previous one already moved.
+        if event.button in (2, 3):
+            # Right or middle button: pan.  Limits are captured once, at
+            # press, and every motion event is applied to *those* --
+            # accumulating per-event deltas instead drifts, because each one
+            # is measured against limits the previous one already moved.
+            self._remember_view()
+            self._pan_button = event.button
+            self._pan_moved = False
             self._pan = (
                 event.x,
                 event.y,
@@ -467,6 +624,8 @@ class ImageCanvas(QtWidgets.QWidget):
 
     def _drag_pan(self, event) -> None:
         start_x, start_y, xlim, ylim = self._pan
+        if is_drag(start_x, start_y, event.x, event.y):
+            self._pan_moved = True
         inverse = self._axes.transData.inverted()
         x0, y0 = inverse.transform((start_x, start_y))
         x1, y1 = inverse.transform((event.x, event.y))
@@ -502,8 +661,13 @@ class ImageCanvas(QtWidgets.QWidget):
         self._canvas.draw_idle()
 
     def _on_release(self, event) -> None:
-        if event.button == 3 and self._pan is not None:
+        if event.button in (2, 3) and self._pan is not None:
+            moved = self._pan_moved or is_drag(self._pan[0], self._pan[1], event.x, event.y)
             self._pan = None
+            if moved:
+                self.toolbar.push_current()
+            elif event.button == 2:
+                self.show_full()             # middle-click: the whole image
             return
         if event.button != 1 or self._press is None:
             return
@@ -541,7 +705,9 @@ class ImageCanvas(QtWidgets.QWidget):
             if is_drag(0, start_y, 0, event.y)
             else self._axes.get_ylim()
         )
+        self._remember_view()
         self.set_view(*x_range, *y_range)
+        self.toolbar.push_current()
 
     def _remove_rubber_band(self) -> None:
         if self._rubber_band is None:
@@ -558,6 +724,10 @@ class ImageCanvas(QtWidgets.QWidget):
         if event.inaxes is not self._axes or self._toolbar_busy():
             return
         factor = 0.8 if event.button == "up" else 1.25
-        self._axes.set_xlim(*zoom_limits(self._axes.get_xlim(), event.xdata, factor))
-        self._axes.set_ylim(*zoom_limits(self._axes.get_ylim(), event.ydata, factor))
+        # Zooming out stops at the full image (see interaction.zoom_view).
+        view = zoom_view(self.view, factor, (event.xdata, event.ydata), self.full_view())
+        if not self._view_history or factor < 1:
+            self._remember_view()
+        self._axes.set_xlim(view[0], view[1])
+        self._axes.set_ylim(view[2], view[3])
         self._canvas.draw_idle()

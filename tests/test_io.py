@@ -149,6 +149,68 @@ class TestImageLoading(unittest.TestCase):
             load_image(os.path.join(self.tmpdir.name, "nope.png"))
 
 
+@unittest.skipUnless(__import__("importlib").util.find_spec("h5py"), "h5py not installed")
+class TestLazyStack(unittest.TestCase):
+    """HDF5 stacks are read frame by frame, on demand (a 202-frame Eiger file
+    would otherwise take 4 GB and seconds to open)."""
+
+    def setUp(self):
+        import h5py
+
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.raw = np.arange(5 * 4 * 3, dtype=np.int32).reshape(5, 4, 3)
+        self.path = os.path.join(self.tmpdir.name, "stack_00001.h5")
+        with h5py.File(self.path, "w") as handle:
+            handle.create_dataset("entry/data/data", data=self.raw, chunks=(1, 4, 3))
+
+    def test_frames_are_read_on_demand_in_display_orientation(self):
+        from pysaxsproc.io.hdf5 import LazyStack
+
+        loaded = load_image(self.path)
+        self.assertIsInstance(loaded.data, LazyStack)
+        self.assertTrue(loaded.is_stack)
+        self.assertEqual(loaded.n_frames, 5)
+        self.assertEqual(loaded.frame_shape, (4, 3))
+        for index in (0, 3, 4):
+            np.testing.assert_array_equal(loaded.frame(index), np.flipud(self.raw[index]).astype(float))
+        self.assertEqual(loaded.frame(2).dtype, np.float64)
+        np.testing.assert_array_equal(np.asarray(loaded.data), self.raw[:, ::-1, :].astype(float))
+        np.testing.assert_array_equal(loaded.data[-1], np.flipud(self.raw[4]))
+        with self.assertRaises(IndexError):
+            loaded.data[5]
+
+    def test_image_operation_per_frame_and_shape_follows_transpose(self):
+        loaded = load_image(self.path, operation=ImageOperation(transpose=True))
+        self.assertEqual(loaded.frame_shape, (3, 4))
+        expected = ImageOperation(transpose=True).apply(np.flipud(self.raw[1]).astype(float))
+        np.testing.assert_array_equal(loaded.frame(1), expected)
+
+    def test_cache_keeps_the_last_frames_and_pickles_empty(self):
+        import pickle
+
+        stack = load_image(self.path).data
+        first = stack[0]
+        self.assertIs(stack[0], first)                      # cached
+        for index in range(1, 5):
+            stack[index]
+        self.assertLessEqual(len(stack._cache), stack.cache_size)
+        copy = pickle.loads(pickle.dumps(stack))
+        self.assertEqual(len(copy._cache), 0)
+        np.testing.assert_array_equal(copy[2], stack[2])
+
+    def test_single_frame_stack_is_a_plain_image(self):
+        import h5py
+
+        path = os.path.join(self.tmpdir.name, "one_00001.h5")
+        with h5py.File(path, "w") as handle:
+            handle.create_dataset("entry/data/data", data=self.raw[:1])
+        loaded = load_image(path)
+        self.assertIsInstance(loaded.data, np.ndarray)
+        self.assertFalse(loaded.is_stack)
+        np.testing.assert_array_equal(loaded.data, np.flipud(self.raw[0]))
+
+
 class TestStackOrientation(unittest.TestCase):
     """The 3-D flip must act per-frame, never reorder frames."""
 

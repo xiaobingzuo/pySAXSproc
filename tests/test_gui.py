@@ -1687,6 +1687,217 @@ class TestBatchTab(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")
+class TestStackBrowsing(unittest.TestCase):
+    """Browse the 2-D frames of one HDF5 file (SAXSimageviewer's < > buttons)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pysaxsproc.viewer.qtcompat import QtWidgets as W
+
+        cls.app = W.QApplication.instance() or W.QApplication([])
+
+    def setUp(self):
+        import h5py
+
+        from pysaxsproc.app import MainWindow
+
+        self.tmpdir = tempfile.mkdtemp()
+        self.path = os.path.join(self.tmpdir, "stack_00001.h5")
+        frames = np.stack([np.full((20, 30), k + 1.0) for k in range(6)])
+        with h5py.File(self.path, "w") as handle:
+            handle.create_dataset("entry/data/data", data=frames)
+        self.window = MainWindow()
+        self.window.show()
+        self.viewer = self.window.viewer
+        self.viewer.open_path(self.path)
+        self.app.processEvents()
+
+    def tearDown(self):
+        self.window.close()
+        self.window.deleteLater()
+        self.app.processEvents()
+
+    def test_frame_bar_and_status(self):
+        v = self.viewer
+        self.assertEqual(self.window.frame_status.text(), "Frame index = 1/6")
+        self.assertEqual(v._frame_count_label.text(), "/ 6")
+        self.assertFalse(v.previous_frame_button.isEnabled())
+        self.assertFalse(v.first_frame_button.isEnabled())
+        self.assertTrue(v.next_frame_button.isEnabled())
+        v.next_frame_button.click()
+        self.assertEqual(self.window.session.frame_index, 1)
+        self.assertEqual(self.window.frame_status.text(), "Frame index = 2/6")
+        self.assertEqual(float(self.window.session.current_frame()[0, 0]), 2.0)
+        v.last_frame_button.click()
+        self.assertEqual(self.window.frame_status.text(), "Frame index = 6/6")
+        self.assertFalse(v.next_frame_button.isEnabled())
+        v.step_frame(1)                                   # stays at the end
+        self.assertEqual(self.window.session.frame_index, 5)
+        v._frame_spin.setValue(4)                         # typed frame number
+        self.assertEqual(self.window.session.frame_index, 3)
+        self.assertEqual(v._frame_slider.value(), 3)      # side slider follows
+        v.previous_frame_button.click()
+        v.first_frame_button.click()
+        self.assertEqual(self.window.frame_status.text(), "Frame index = 1/6")
+
+    def test_play_steps_and_stops_at_the_end(self):
+        v = self.viewer
+        v.toggle_play()
+        self.assertTrue(v._play_timer.isActive())
+        for _ in range(10):
+            v._on_play_tick()
+        self.assertEqual(self.window.session.frame_index, 5)
+        self.assertFalse(v._play_timer.isActive())
+        v.toggle_play()                                   # from the end: starts again at frame 1
+        self.assertEqual(self.window.session.frame_index, 0)
+        self.assertTrue(v._play_timer.isActive())
+        v.open_path(os.path.join(os.path.dirname(__file__), "..", "testdata", "synthetic_rings.tif"))
+        self.app.processEvents()                          # another image stops play
+        self.assertFalse(v._play_timer.isActive())
+
+    def test_navigate_menu_has_frame_shortcuts(self):
+        navigate = self.window.menuBar().actions()[1].menu()
+        shortcuts = {action.text(): action.shortcut().toString() for action in navigate.actions()}
+        self.assertEqual(shortcuts["Next &frame (in a stack)"], "PgDown")
+        self.assertEqual(shortcuts["Previous f&rame (in a stack)"], "PgUp")
+        [a for a in navigate.actions() if a.text().startswith("Next &frame")][0].trigger()
+        self.assertEqual(self.window.session.frame_index, 1)
+
+    def test_single_image_disables_the_bar(self):
+        tif = os.path.join(os.path.dirname(__file__), "..", "testdata", "synthetic_rings.tif")
+        self.viewer.open_path(tif)
+        self.assertEqual(self.window.frame_status.text(), "Frame index = 1/1")
+        self.assertFalse(self.viewer.next_frame_button.isEnabled())
+        self.assertFalse(self.viewer.play_button.isEnabled())
+
+
+@unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")
+class TestCanvasZoomPan(unittest.TestCase):
+    """Easy zoom / pan / full image on every image page (ImageCanvas)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pysaxsproc.viewer.qtcompat import QtWidgets as W
+
+        cls.app = W.QApplication.instance() or W.QApplication([])
+
+    def setUp(self):
+        from pysaxsproc.viewer.canvas import ImageCanvas
+
+        self.canvas = ImageCanvas()
+        self.canvas.resize(700, 600)
+        self.canvas.show()
+        self.canvas.set_image(np.random.default_rng(0).random((200, 300)) + 1)
+        self.canvas.reset_view()
+        self.canvas._canvas.draw()
+        self.app.processEvents()
+        self.full = self.canvas.full_view()
+
+    def tearDown(self):
+        self.canvas.close()
+        self.canvas.deleteLater()
+        self.app.processEvents()
+
+    def width(self):
+        view = self.canvas.view
+        return view[1] - view[0]
+
+    def mouse(self, kind, x, y, button, **extra):
+        from matplotlib.backend_bases import MouseEvent
+
+        px, py = self.canvas._axes.transData.transform((x, y))
+        event = MouseEvent(kind, self.canvas._canvas, px, py, button=button, **extra)
+        self.canvas._canvas.callbacks.process(kind, event)
+
+    def key(self, name):
+        from matplotlib.backend_bases import KeyEvent
+
+        self.canvas._canvas.callbacks.process("key_press_event",
+                                              KeyEvent("key_press_event", self.canvas._canvas, name))
+
+    def test_buttons_zoom_full_and_back(self):
+        c = self.canvas
+        c.zoom_in_button.click()
+        c.zoom_in_button.click()
+        self.assertAlmostEqual(self.width(), 300 / 1.5 ** 2, places=6)
+        c.zoom_out_button.click()
+        self.assertAlmostEqual(self.width(), 300 / 1.5, places=6)
+        c.back_button.click()                              # back to the 2x-zoomed view
+        self.assertAlmostEqual(self.width(), 300 / 1.5 ** 2, places=6)
+        c.full_button.click()
+        self.assertEqual(c.view, self.full)
+        for _ in range(5):
+            c.zoom_out_button.click()                      # never past the full image
+        self.assertEqual(c.view, self.full)
+
+    def test_toolbar_home_means_full_image(self):
+        self.canvas.zoom(0.2)
+        self.canvas.toolbar.home()
+        self.assertEqual(self.canvas.view, self.full)
+
+    def test_wheel_zoom_out_ends_on_the_full_image(self):
+        for _ in range(4):
+            self.mouse("scroll_event", 150, 100, "up", step=1)
+        self.assertLess(self.width(), 300)
+        for _ in range(30):
+            self.mouse("scroll_event", 150, 100, "down", step=-1)
+        self.assertEqual(self.canvas.view, self.full)
+
+    def test_middle_click_full_and_middle_drag_pans(self):
+        c = self.canvas
+        c.zoom(0.5)
+        before = c.view
+        self.mouse("button_press_event", 150, 100, 2)
+        self.mouse("motion_notify_event", 170, 100, 2)
+        self.mouse("button_release_event", 170, 100, 2)
+        after = c.view
+        self.assertAlmostEqual(after[1] - after[0], before[1] - before[0], places=6)   # same zoom
+        self.assertAlmostEqual(after[0], before[0] - 20, delta=0.5)                   # moved
+        self.mouse("button_press_event", 150, 100, 2)
+        self.mouse("button_release_event", 150, 100, 2)                              # a click
+        self.assertEqual(c.view, self.full)
+
+    def test_keys(self):
+        c = self.canvas
+        self.key("+")
+        self.assertAlmostEqual(self.width(), 300 / 1.5, places=6)
+        left = c.view[0]
+        self.key("right")
+        self.assertAlmostEqual(c.view[0], left + 0.1 * 200, places=6)
+        self.key("backspace")
+        self.assertAlmostEqual(c.view[0], left, places=6)
+        self.key("-")
+        self.key("f")
+        self.assertEqual(c.view, self.full)
+
+    def test_escape_and_view_buttons_leave_the_toolbar_mode(self):
+        c = self.canvas
+        c.toolbar.zoom()                                   # the magnifier is on: clicks go to it
+        self.assertTrue(c._toolbar_busy())
+        self.key("escape")
+        self.assertFalse(c._toolbar_busy())
+        c.toolbar.pan()
+        c.full_button.click()
+        self.assertFalse(c._toolbar_busy())
+
+    def test_left_click_still_picks_a_pixel(self):
+        picked = []
+        self.canvas.pixel_clicked.connect(lambda x, y: picked.append((x, y)))
+        self.mouse("button_press_event", 120, 80, 1)
+        self.mouse("button_release_event", 120, 80, 1)
+        self.assertEqual(len(picked), 1)
+        self.assertAlmostEqual(picked[0][0], 120, places=3)
+
+    def test_every_image_page_has_the_view_buttons(self):
+        from pysaxsproc.app import MainWindow
+
+        window = MainWindow()
+        for panel in (window.viewer, window.calibration, window.mask, window.conversion):
+            self.assertTrue(hasattr(panel.canvas, "full_button"), type(panel).__name__)
+        window.close()
+
+
+@unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")
 class TestFontSize(unittest.TestCase):
     def test_default_font_is_10_points(self):
         from pysaxsproc.app import FONT_POINT_SIZE, MainWindow, apply_font_size
