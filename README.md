@@ -60,7 +60,7 @@ was an explicit decision — see the architecture decision log in `PROGRESS.md`.
 Mask, 2D → 1D, 1D Process (averaging and SAXS/WAXS merging), Background Subtraction and
 1D Batch Process (batch SAXS/WAXS processing with ATSAS analysis and a Word report).
 
-317 tests pass, including offscreen tests that drive the real Qt widgets. The maths is
+321 tests pass, including offscreen tests that drive the real Qt widgets. The maths is
 checked against numbers MATLAB itself produced: a saved session's ring points, q map,
 correction map and q-index map. The averaging matches a line-by-line transcription of
 MATLAB's C code.
@@ -131,7 +131,7 @@ pySAXSproc/
 │   └── app.py            ← main window tying the panels together
 ├── testdata/             ← synthetic test image + MATLAB reference fixture
 ├── tools/                ← diagnose_qt.py, make_matlab_reference.py, measure_gain.py
-└── tests/                ← 317 tests; python -I -m unittest discover -s tests
+└── tests/                ← 321 tests; python -I -m unittest discover -s tests
 ```
 
 `model/`, `io/`, `viewer/scaling.py`, and everything in `calibration/` and
@@ -186,6 +186,12 @@ python -I -m unittest discover -s tests
 
 The whole GUI uses a 10-point font (the system's font family). To change it, edit
 `FONT_POINT_SIZE` in `src/pysaxsproc/app.py`. Plot labels keep their own sizes.
+
+**Button colour.** Every button's text is **blue**, so the function buttons stand out
+from labels and fields. A greyed-out button can't be used right now (for example
+*Stop plotting* while nothing is plotting). On the Mask tab, the selected tool or
+selection mode is white on a blue background. The colours are `BUTTON_TEXT_COLOUR`
+and `BUTTON_DISABLED_COLOUR` in `src/pysaxsproc/app.py`.
 
 ### Home folder
 
@@ -533,8 +539,8 @@ else stays: ticked shots, expanded measurements, the filter, the folders as you 
 them, averages and merges, and curves already read (only new files are read; a file
 that was missing before is tried again). If all shots of a measurement were ticked, its
 new shots are ticked too; new measurements arrive unticked. The Messages box says how
-many measurements and shots are new. Tick **Auto-update (30 s)** to have this happen by
-itself every 30 seconds.
+many measurements and shots are new. Tick **Auto-update (10 s)** to have this happen by
+itself every 10 seconds.
 
 **2. Folders.** The defaults are relative to the Log file's folder, and any of them
 can be changed:
@@ -564,6 +570,12 @@ drawn so far and says how many were shown; then change the selection, and the ne
 change plots normally. Changing the ticks while a plot is in progress starts it again
 with the new selection. (On the 357 test files with error bars, a full plot took
 6.5 s; Stop pressed after 1.5 s returned straight away with 71 curves.)
+
+Ticking or unticking a whole measurement draws the plot **once**, after all its shots
+have changed. (Before, Qt's one-by-one ticking of the shots redrew the plot after each
+one — 1, 2, 3 … 1000 curves.) For a 1000-shot measurement on a local disk: tick 0.9 s
+(including reading the files), untick 0.08 s, untick one shot 0.4 s, where it used to
+take minutes. Stop plotting also cancels a redraw that is waiting to start.
 
 The **legend** has one entry per shot (its SAXS and WAXS curves share a colour).
 Long lists use several columns and stop at 40 entries ("… and N more"). The legend

@@ -78,7 +78,7 @@ PICK_DISTANCE_PX = 8
 #: events are processed between curves, so Stop plotting and the tick boxes work.
 PLOT_EVENTS_INTERVAL_S = 0.15
 #: Auto-update of the measurement list (a Log file still being written), s.
-AUTO_UPDATE_INTERVAL_S = 30
+AUTO_UPDATE_INTERVAL_S = 10
 
 #: Longest legend; beyond it the last entry reads "... and N more".
 LEGEND_MAX_ENTRIES = 40
@@ -298,6 +298,13 @@ class OneDPanel(QtWidgets.QWidget):
         #: What the list was read from, for Update list: ("log", path),
         #: ("folder", folder) or ("root", measurement folder).
         self._source_kind: tuple[str, str] | None = None
+        # Tick changes are collected and drawn once: ticking a measurement makes
+        # Qt tick each of its shots, one itemChanged per shot -- redrawing after
+        # every one plotted 1, 2, 3 ... 1000 curves (~500 000 curve draws).
+        self._redraw_timer = QtCore.QTimer(self)
+        self._redraw_timer.setSingleShot(True)
+        self._redraw_timer.setInterval(0)
+        self._redraw_timer.timeout.connect(self.redraw)
         self._auto_timer = QtCore.QTimer(self)
         self._auto_timer.setInterval(AUTO_UPDATE_INTERVAL_S * 1000)
         self._auto_timer.timeout.connect(lambda: self.update_list(quiet=True))
@@ -740,7 +747,9 @@ class OneDPanel(QtWidgets.QWidget):
 
     def _on_item_changed(self, _item, _column) -> None:
         if not self._updating:
-            self.redraw()
+            # Drawn once, after Qt has finished this round of tick changes
+            # (a measurement's shots all change in one go).
+            self._redraw_timer.start()
 
     # -- folders -------------------------------------------------------------
 
@@ -787,9 +796,12 @@ class OneDPanel(QtWidgets.QWidget):
     # -- plotting ------------------------------------------------------------
 
     def stop_plotting(self) -> None:
-        """Stop the plot in progress (curves drawn so far stay)."""
+        """Stop the plot in progress (curves drawn so far stay) -- and any redraw
+        already waiting to start, so the plot really stops."""
+        self._redraw_timer.stop()
         if self._plotting:
             self._stop_plot = True
+            self._replot = False
 
     def _plot_checkpoint(self, done: int, total: int, what: str) -> bool:
         """Between curves: keep the window responsive once plotting is slow.
@@ -814,6 +826,7 @@ class OneDPanel(QtWidgets.QWidget):
         if self._plotting:
             self._replot = True            # picked up by the loop below
             return
+        self._redraw_timer.stop()          # this redraw covers any pending one
         self._plotting = True
         self._plot_started = self._last_events = time.monotonic()
         try:
@@ -821,7 +834,7 @@ class OneDPanel(QtWidgets.QWidget):
                 self._replot = False
                 self._stop_plot = False
                 self._redraw_once()
-                if not self._replot:
+                if self._stop_plot or not self._replot:
                     break
         finally:
             self._plotting = False
@@ -940,7 +953,12 @@ class OneDPanel(QtWidgets.QWidget):
                 if self._picked in (label, stem, "W" + stem[1:]):
                     self._picked = ""
                     self._untick_button.setEnabled(False)
-                item.setCheckState(0, QtCore.Qt.CheckState.Unchecked)   # -> redraw
+                self._updating = True
+                try:
+                    item.setCheckState(0, QtCore.Qt.CheckState.Unchecked)
+                finally:
+                    self._updating = False
+                self.redraw()
                 self.status_message.emit(f"Removed {stem} (SAXS and WAXS) from the plot "
                                          "and the average")
             return
@@ -969,7 +987,12 @@ class OneDPanel(QtWidgets.QWidget):
             return
         self._picked = ""
         self._untick_button.setEnabled(False)
-        item.setCheckState(0, QtCore.Qt.CheckState.Unchecked)   # -> redraw
+        self._updating = True
+        try:
+            item.setCheckState(0, QtCore.Qt.CheckState.Unchecked)
+        finally:
+            self._updating = False
+        self.redraw()
         self.status_message.emit(f"Removed {stem} (outlier)")
 
     # -- averaging -------------------------------------------------------------

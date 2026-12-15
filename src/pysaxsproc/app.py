@@ -34,6 +34,15 @@ SETTINGS_ENV = "PYSAXSPROC_SETTINGS"
 HOME_KEY = "home_directory"
 #: Default GUI font size (points) for every widget.
 FONT_POINT_SIZE = 10
+#: Text colour of every push button and tool button, so the function buttons
+#: stand out from labels and fields (user request, 2026-12-14).  Disabled
+#: buttons stay grey, so blue also means "can be clicked now".
+BUTTON_TEXT_COLOUR = "#0047b3"
+BUTTON_DISABLED_COLOUR = "#9a9a9a"
+BUTTON_STYLE = (
+    f"QPushButton, QToolButton {{ color: {BUTTON_TEXT_COLOUR}; }}"
+    f"QPushButton:disabled, QToolButton:disabled {{ color: {BUTTON_DISABLED_COLOUR}; }}"
+)
 
 
 def app_settings() -> QtCore.QSettings:
@@ -173,11 +182,19 @@ def apply_font_size(application: QtWidgets.QApplication, points: int = FONT_POIN
     application.setFont(font)
 
 
+def apply_button_style(application: QtWidgets.QApplication) -> None:
+    """Blue text on every push / tool button of the application (only the text
+    colour is set, so the buttons keep the platform's look)."""
+    if BUTTON_STYLE not in application.styleSheet():
+        application.setStyleSheet(application.styleSheet() + BUTTON_STYLE)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     application = QtWidgets.QApplication(argv)
     application.setApplicationName(APP_NAME)
     apply_font_size(application)
+    apply_button_style(application)
 
     window = MainWindow()
     window.show()

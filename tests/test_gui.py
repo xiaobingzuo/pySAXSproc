@@ -1092,10 +1092,12 @@ class TestOneDTab(unittest.TestCase):
 
     def test_auto_update_timer(self):
         self.assertTrue(self.tab.load_log(self.log))
+        self.assertEqual(self.tab._auto_update_check.text(), "Auto-update (10 s)")
         self.tab._auto_update_check.setChecked(True)
         self.assertTrue(self.tab._auto_timer.isActive())
+        self.assertEqual(self.tab._auto_timer.interval(), 10000)
         self._append_shot("Snewsample_00031_00001")
-        self.tab._auto_timer.timeout.emit()                 # as if 30 s had passed
+        self.tab._auto_timer.timeout.emit()                 # as if 10 s had passed
         self.assertEqual(self.tab.tree.topLevelItemCount(), 4)
         self.tab._auto_update_check.setChecked(False)
         self.assertFalse(self.tab._auto_timer.isActive())
@@ -1107,6 +1109,40 @@ class TestOneDTab(unittest.TestCase):
         self._append_shot("Snewsample_00031_00001")
         self.tab.update_list()
         self.assertEqual(sum(len(m.shots) for m in self.tab.measurements), before + 1)
+
+    def test_ticking_a_measurement_redraws_once(self):
+        """Qt ticks a measurement's shots one by one; the plot must be drawn
+        once, not after every shot (1000 shots took ~2 minutes that way)."""
+        from PyQt6 import QtCore as C
+
+        self.tab.load_log(self.log)
+        calls = []
+        original = self.tab._redraw_once
+        self.tab._redraw_once = lambda: (calls.append(1), original())[1]
+        try:
+            top = self.tab.tree.topLevelItem(0)
+            self.assertGreaterEqual(top.childCount(), 3)
+            top.setCheckState(0, C.Qt.CheckState.Checked)
+            self.assertEqual(calls, [])                         # nothing drawn per shot
+            self.app.processEvents()
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(sum(1 for label in self.tab.plotted if label.startswith("S")), top.childCount())
+            top.setCheckState(0, C.Qt.CheckState.Unchecked)
+            self.app.processEvents()
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(self.tab.plotted, {})
+        finally:
+            self.tab._redraw_once = original
+
+    def test_stop_plotting_cancels_a_waiting_redraw(self):
+        from PyQt6 import QtCore as C
+
+        self.tab.load_log(self.log)
+        self.tab.tree.topLevelItem(0).setCheckState(0, C.Qt.CheckState.Checked)
+        self.assertTrue(self.tab._redraw_timer.isActive())
+        self.tab.stop_plotting()
+        self.app.processEvents()
+        self.assertEqual(self.tab.plotted, {})                 # the waiting redraw did not run
 
     def test_stop_plotting_keeps_what_is_drawn(self):
         from pysaxsproc.oned import panel as oned_panel
@@ -1173,6 +1209,7 @@ class TestOneDTab(unittest.TestCase):
 
         self.tab.load_log(self.log)
         self.tab.tree.topLevelItem(0).setCheckState(0, C.Qt.CheckState.Checked)
+        self.app.processEvents()                                # the plot is drawn once, after the ticks
         self.assertEqual(len(self.tab.plotted), 6)              # 3 SAXS + 3 WAXS
         self.assertIn("Wtest239_00028_00003", self.tab.plotted)
         self.tab._on_curve_picked("Wtest239_00028_00003")       # click the outlier's WAXS
@@ -1980,6 +2017,41 @@ class TestCanvasZoomPan(unittest.TestCase):
         for panel in (window.viewer, window.calibration, window.mask, window.conversion):
             self.assertTrue(hasattr(panel.canvas, "full_button"), type(panel).__name__)
         window.close()
+
+
+@unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")
+class TestBlueButtons(unittest.TestCase):
+    def test_button_text_is_blue_and_grey_when_disabled(self):
+        from pysaxsproc.app import BUTTON_DISABLED_COLOUR, BUTTON_TEXT_COLOUR, MainWindow, apply_button_style
+        from pysaxsproc.viewer.qtcompat import QtGui
+        from pysaxsproc.viewer.qtcompat import QtWidgets as W
+
+        app = W.QApplication.instance() or W.QApplication([])
+        original = app.styleSheet()
+        try:
+            apply_button_style(app)
+            apply_button_style(app)                         # applying twice adds nothing
+            self.assertEqual(app.styleSheet().count("QPushButton, QToolButton"), 1)
+            window = MainWindow()
+            role = QtGui.QPalette.ColorRole.ButtonText
+            for button in (window.batch.run_button, window.viewer.canvas.full_button,
+                           window.subtract.findChildren(W.QPushButton)[0]):
+                button.ensurePolished()
+                self.assertEqual(button.palette().color(role).name(), BUTTON_TEXT_COLOUR)
+            disabled = window.oned.stop_plot_button          # off until a plot runs
+            self.assertFalse(disabled.isEnabled())
+            disabled.ensurePolished()
+            self.assertEqual(disabled.palette().color(role).name(), BUTTON_DISABLED_COLOUR)
+            window.close()
+        finally:
+            app.setStyleSheet(original)
+
+    def test_mask_toggles_are_blue_and_white_when_selected(self):
+        from pysaxsproc.app import BUTTON_TEXT_COLOUR
+        from pysaxsproc.conversion.mask_panel import TOGGLE_STYLE
+
+        self.assertIn(f"color: {BUTTON_TEXT_COLOUR}", TOGGLE_STYLE)
+        self.assertIn("QPushButton:checked { background: #2a6fdb; color: white;", TOGGLE_STYLE)
 
 
 @unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")
