@@ -187,7 +187,7 @@ python -I -m unittest discover -s tests
 The whole GUI uses a 10-point font (the system's font family). To change it, edit
 `FONT_POINT_SIZE` in `src/pysaxsproc/app.py`. Plot labels keep their own sizes.
 
-**Button colour.** Every button's text is **blue**, so the function buttons stand out
+**Button colour.** Every button's text is **bold and blue**, so the function buttons stand out
 from labels and fields. A greyed-out button can't be used right now (for example
 *Stop plotting* while nothing is plotting). On the Mask tab, the selected tool or
 selection mode is white on a blue background. The colours are `BUTTON_TEXT_COLOUR`
@@ -223,9 +223,14 @@ two lists split that work:
 - The path bar is editable: paste a path and press Enter.
 
 Files can be sorted by **Name**, **Time**, or **Size**, and the `↑`/`↓` button next to
-the sort box flips the direction — Time + descending puts the newest frame at the top,
-which is what you want while data is still arriving. The filter box below takes a
+the sort box flips the direction. The default is **Time, descending**: the newest frame is
+at the top, which is what you want while data is still arriving. The filter box below takes a
 substring. Sorting and filtering preserve the current selection where they can.
+
+**Update list** re-reads the folder for new subfolders and image files (the status bar
+says how many are new), keeping the selected subfolder and file. Tick **Auto-update (10 s)**
+to do this every 10 seconds during a measurement; it only reports when something new
+appears, and leaves the list untouched (scroll position included) when nothing changed.
 
 Open a single file with Ctrl+O; the browser follows it, selecting its folder in the
 subfolder list. Ctrl+← / Ctrl+→ step through a scan series. The right-hand
@@ -240,7 +245,8 @@ both use the 1st and 99.5th percentiles of the non-zero pixels, which keeps the 
 beam and hot pixels from washing out the pattern. Changing the scale while Auto is off
 leaves your limits alone, so switching log → linear will look dark until you rescale.
 **Zoom, pan and full image** work the same on every image page (Image Viewer,
-Calibration, Mask, 2D → 1D):
+Calibration, Mask, 2D → 1D). The cursor readout, `(x, y) = (…)   [value]`, sits at the top
+right of the bar, so the buttons stay put while you move the mouse:
 
 | | Mouse | Buttons (beside the toolbar) | Keys (click the image first) |
 |---|---|---|---|

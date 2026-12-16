@@ -36,11 +36,23 @@ class _Toolbar(NavigationToolbar2QT):
     """matplotlib's toolbar, with Home meaning "the full image".
 
     matplotlib's Home returns to the first view it recorded, which can be an
-    earlier image's or the empty axes'; the canvas knows the image size."""
+    earlier image's or the empty axes'; the canvas knows the image size.
+
+    The (x, y) readout is not shown inside the toolbar (``coordinates=False``)
+    but in the canvas's own label at the right end of the bar: inside the
+    toolbar its width changes with every mouse move, and the Full / + / - /
+    Back buttons beside it jumped left and right."""
 
     def __init__(self, canvas, parent, owner) -> None:
-        super().__init__(canvas, parent)
         self._owner = owner
+        super().__init__(canvas, parent, coordinates=False)
+
+    def set_message(self, s) -> None:  # noqa: D401 - matplotlib API
+        label = getattr(self._owner, "coordinates_label", None)
+        if label is not None:
+            # matplotlib puts the pixel value on a second line; one line
+            # keeps the bar from growing taller.
+            label.setText(s.replace("\n", "   "))
 
     def home(self, *args) -> None:  # noqa: D401 - matplotlib API
         self._owner.show_full()
@@ -113,6 +125,15 @@ class ImageCanvas(QtWidgets.QWidget):
         #: Earlier views, for Back (most recent last).
         self._view_history: list[tuple[float, float, float, float]] = []
 
+        #: The toolbar's (x, y) readout, top right (see _Toolbar).
+        self.coordinates_label = QtWidgets.QLabel()
+        self.coordinates_label.setAlignment(
+            QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter
+        )
+        # Ignored: a long readout is clipped instead of widening the page.
+        self.coordinates_label.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred
+        )
         self.toolbar = _Toolbar(self._canvas, self, self)
         # Keys reach the canvas once it is clicked (or tabbed to).
         self._canvas.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
@@ -124,7 +145,7 @@ class ImageCanvas(QtWidgets.QWidget):
         bar_layout.setSpacing(2)
         bar_layout.addWidget(self.toolbar)
         bar_layout.addWidget(self._view_buttons())
-        bar_layout.addStretch(1)
+        bar_layout.addWidget(self.coordinates_label, 1)
 
         bar.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
 

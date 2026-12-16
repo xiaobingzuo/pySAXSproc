@@ -13,8 +13,9 @@ already have in their fingers:
     | sample_0002.tif                           |
     |                     ...                   |
     +-------------------------------------------+
-    Sort: [ Name v ] [ ↑ ]
+    Sort: [ Time v ] [ ↓ ]
     [ filter ............................... ]
+    [ ⟳ Update list ] [x] Auto-update (10 s)
 
 The key behaviour, and the reason the folder list exists at all: a
 measurement folder normally holds one subfolder per detector (SAXS, WAXS,
@@ -42,6 +43,14 @@ FOLDER_ROWS = 5
 #: Combo box labels, in SORT_KEYS order.
 SORT_LABELS = {"name": "Name", "time": "Time", "size": "Size"}
 
+#: Default order: newest file first, which is what you want while a
+#: measurement is still writing frames.
+DEFAULT_SORT = "time"
+DEFAULT_DESCENDING = True
+
+#: Auto-update: seconds between re-reads of the folder and file lists.
+AUTO_UPDATE_INTERVAL_S = 10
+
 
 class FileBrowser(QtWidgets.QWidget):
     """Folder path bar, subfolder list, image file list, sort and filter."""
@@ -51,6 +60,9 @@ class FileBrowser(QtWidgets.QWidget):
     #: A folder chosen with Set Home Folder (File menu) or the "..." button --
     #: not one reached by clicking around.  The main window makes it home.
     folder_opened = QtCore.pyqtSignal(str)
+
+    #: A one-line report from Update list ("3 new files"), for the status bar.
+    list_updated = QtCore.pyqtSignal(str)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -92,18 +104,35 @@ class FileBrowser(QtWidgets.QWidget):
         for key in SORT_KEYS:
             self._sort.addItem(SORT_LABELS[key], key)
         self._sort.setToolTip("Sort files by")
+        self._sort.setCurrentIndex(self._sort.findData(DEFAULT_SORT))
         self._sort.currentIndexChanged.connect(self.refresh_files)
 
         self._reverse = QtWidgets.QToolButton()
         self._reverse.setCheckable(True)
-        self._reverse.setText("↑")
-        self._reverse.setToolTip("Ascending — click for descending (newest/largest first)")
+        self._reverse.setChecked(DEFAULT_DESCENDING)
+        self._show_direction(DEFAULT_DESCENDING)
         self._reverse.toggled.connect(self._on_reverse_toggled)
 
         self._filter = QtWidgets.QLineEdit()
         self._filter.setPlaceholderText("Filter (substring)")
         self._filter.setClearButtonEnabled(True)
         self._filter.textChanged.connect(self.refresh_files)
+
+        self.update_button = QtWidgets.QPushButton("Update list")
+        self.update_button.setIcon(
+            self.style().standardIcon(QtWidgets.QStyle.StandardPixmap.SP_BrowserReload)
+        )
+        self.update_button.setToolTip("Re-read the folder for new subfolders and image files")
+        self.update_button.clicked.connect(self.update_list)
+
+        self.auto_update_check = QtWidgets.QCheckBox(f"Auto-update ({AUTO_UPDATE_INTERVAL_S} s)")
+        self.auto_update_check.setToolTip(
+            f"Update the list every {AUTO_UPDATE_INTERVAL_S} s while a measurement is running"
+        )
+        self.auto_update_check.toggled.connect(self._on_auto_update)
+        self._auto_timer = QtCore.QTimer(self)
+        self._auto_timer.setInterval(AUTO_UPDATE_INTERVAL_S * 1000)
+        self._auto_timer.timeout.connect(lambda: self.update_list(quiet=True))
 
         path_row = QtWidgets.QHBoxLayout()
         path_row.setSpacing(2)
@@ -135,6 +164,12 @@ class FileBrowser(QtWidgets.QWidget):
         layout.addWidget(self._splitter, stretch=1)
         layout.addLayout(sort_row)
         layout.addWidget(self._filter)
+        update_row = QtWidgets.QHBoxLayout()
+        update_row.setSpacing(4)
+        update_row.addWidget(self.update_button)
+        update_row.addWidget(self.auto_update_check)
+        update_row.addStretch(1)
+        layout.addLayout(update_row)
 
     # -- geometry helpers --------------------------------------------------
 
@@ -210,6 +245,31 @@ class FileBrowser(QtWidgets.QWidget):
         self._refresh_folders()
         self.refresh_files()
 
+    def update_list(self, quiet: bool = False) -> int:
+        """Re-read both lists (Update list button / auto-update timer).
+
+        Keeps the selected subfolder and file.  Returns the number of new
+        image files and reports it through ``list_updated`` -- unless
+        ``quiet`` and nothing changed, so the timer does not spam the status
+        bar every few seconds.
+        """
+        if not self._root:
+            if not quiet:
+                self.list_updated.emit("No folder to update.")
+            return 0
+        before = set(self.file_names())
+        self.refresh()
+        new = len(set(self.file_names()) - before)
+        if new:
+            self.list_updated.emit(f"{new} new file{'s' if new != 1 else ''}.")
+        elif not quiet:
+            self.list_updated.emit("No new files.")
+        return new
+
+    def file_names(self) -> list[str]:
+        """The names in the file list, top to bottom."""
+        return [self._files.item(row).text() for row in range(self._files.count())]
+
     def refresh_files(self) -> None:
         """Re-read the file list, preserving the current selection if possible."""
         current = self._files.currentItem()
@@ -223,6 +283,10 @@ class FileBrowser(QtWidgets.QWidget):
         needle = self._filter.text().strip().lower()
         if needle:
             names = [name for name in names if needle in name.lower()]
+        if names == self.file_names():
+            # Nothing changed (the usual auto-update): leave the list alone
+            # so the scroll position and selection are not disturbed.
+            return
 
         # The selection must be restored *inside* the blocked region.  Doing
         # it after unblocking makes currentItemChanged fire (clear() had set
@@ -269,6 +333,12 @@ class FileBrowser(QtWidgets.QWidget):
     def _refresh_folders(self) -> None:
         """Rebuild the subfolder list and re-select the active subfolder."""
         names = list_subdirectories(self._root)
+        shown = [
+            self._folders.item(row).data(QtCore.Qt.ItemDataRole.UserRole)
+            for row in range(self._folders.count())
+        ]
+        if names == shown:
+            return
         self._loading = True
         try:
             self._folders.clear()
@@ -308,14 +378,23 @@ class FileBrowser(QtWidgets.QWidget):
         if name:
             self.set_root(os.path.join(self._root, name))
 
-    def _on_reverse_toggled(self, checked: bool) -> None:
-        self._reverse.setText("↓" if checked else "↑")
+    def _show_direction(self, descending: bool) -> None:
+        self._reverse.setText("↓" if descending else "↑")
         self._reverse.setToolTip(
-            "Descending — click for ascending"
-            if checked
+            "Descending (newest/largest first) — click for ascending"
+            if descending
             else "Ascending — click for descending (newest/largest first)"
         )
+
+    def _on_reverse_toggled(self, checked: bool) -> None:
+        self._show_direction(checked)
         self.refresh_files()
+
+    def _on_auto_update(self, on: bool) -> None:
+        if on:
+            self._auto_timer.start()
+        else:
+            self._auto_timer.stop()
 
     def _on_file_changed(self, current, _previous) -> None:
         if current is None or not self.directory:

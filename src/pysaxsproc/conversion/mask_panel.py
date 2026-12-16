@@ -51,7 +51,8 @@ TOOL_STYLE = dict(color="white", linewidth=1.2, linestyle="-", marker="o", marke
 #: Toggle buttons: white when off, blue when on.  (Plain radio buttons drew
 #: every option blue on some Windows styles, so "selected" was unreadable.)
 TOGGLE_STYLE = (
-    "QPushButton { background: white; color: #0047b3; border: 1px solid #9a9a9a;"
+    "QPushButton { background: white; color: #0047b3; font-weight: bold;"
+    " border: 1px solid #9a9a9a;"
     " border-radius: 3px; padding: 3px 8px; }"
     "QPushButton:hover { border-color: #2a6fdb; }"
     "QPushButton:checked { background: #2a6fdb; color: white; border-color: #1d4fa0; }"

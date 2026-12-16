@@ -1937,6 +1937,21 @@ class TestCanvasZoomPan(unittest.TestCase):
         self.canvas._canvas.callbacks.process("key_press_event",
                                               KeyEvent("key_press_event", self.canvas._canvas, name))
 
+    def test_xy_readout_is_top_right_and_buttons_stay_put(self):
+        self.assertFalse(self.canvas.toolbar.coordinates)
+        before = self.canvas.back_button.mapTo(self.canvas, self.canvas.back_button.rect().topLeft())
+        self.mouse("motion_notify_event", 150.3, 100.7, None)
+        self.app.processEvents()
+        text = self.canvas.coordinates_label.text()
+        self.assertEqual(text, "(x, y) = (150.3, 100.7)   [0.2756]")
+        self.canvas.toolbar.set_message("x=12345.678 y=98765.432  [1234567]  long text")
+        self.app.processEvents()
+        after = self.canvas.back_button.mapTo(self.canvas, self.canvas.back_button.rect().topLeft())
+        self.assertEqual(before, after)
+        label = self.canvas.coordinates_label
+        right = label.mapTo(self.canvas, label.rect().topRight()).x()
+        self.assertGreaterEqual(right, self.canvas.width() - 3)   # flush with the right edge
+
     def test_buttons_zoom_full_and_back(self):
         c = self.canvas
         c.zoom_in_button.click()
@@ -2038,6 +2053,7 @@ class TestBlueButtons(unittest.TestCase):
                            window.subtract.findChildren(W.QPushButton)[0]):
                 button.ensurePolished()
                 self.assertEqual(button.palette().color(role).name(), BUTTON_TEXT_COLOUR)
+                self.assertTrue(button.font().bold())
             disabled = window.oned.stop_plot_button          # off until a plot runs
             self.assertFalse(disabled.isEnabled())
             disabled.ensurePolished()
@@ -2051,7 +2067,84 @@ class TestBlueButtons(unittest.TestCase):
         from pysaxsproc.conversion.mask_panel import TOGGLE_STYLE
 
         self.assertIn(f"color: {BUTTON_TEXT_COLOUR}", TOGGLE_STYLE)
+        self.assertIn("font-weight: bold", TOGGLE_STYLE)
         self.assertIn("QPushButton:checked { background: #2a6fdb; color: white;", TOGGLE_STYLE)
+
+
+@unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")
+class TestViewerFileList(unittest.TestCase):
+    """Image Viewer file list: newest first by default, Update list, auto-update."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pysaxsproc.viewer.qtcompat import QtWidgets as W
+
+        cls.app = W.QApplication.instance() or W.QApplication([])
+
+    def setUp(self):
+        from pysaxsproc.viewer.browser import FileBrowser
+
+        self.tmpdir = tempfile.mkdtemp()
+        for name, mtime in (("a.tif", 1000), ("c.tif", 3000), ("b.tif", 2000)):
+            self._write(name, mtime)
+        self.browser = FileBrowser()
+        self.messages = []
+        self.browser.list_updated.connect(self.messages.append)
+        self.browser.set_root(self.tmpdir)
+
+    def tearDown(self):
+        self.browser.deleteLater()
+        self.app.processEvents()
+
+    def _write(self, name, mtime):
+        path = os.path.join(self.tmpdir, name)
+        open(path, "w").close()
+        os.utime(path, (mtime, mtime))
+
+    def test_default_is_time_descending(self):
+        self.assertEqual(self.browser._sort.currentData(), "time")
+        self.assertTrue(self.browser._reverse.isChecked())
+        self.assertEqual(self.browser._reverse.text(), "↓")
+        self.assertEqual(self.browser.file_names(), ["c.tif", "b.tif", "a.tif"])
+
+    def test_update_list_finds_new_files_and_keeps_selection(self):
+        self.browser.select_path(os.path.join(self.tmpdir, "b.tif"))
+        self._write("d.tif", 4000)
+        self._write("e.tif", 5000)
+        self.assertEqual(self.browser.file_names(), ["c.tif", "b.tif", "a.tif"])
+        self.assertEqual(self.browser.update_list(), 2)
+        self.assertEqual(self.browser.file_names(), ["e.tif", "d.tif", "c.tif", "b.tif", "a.tif"])
+        self.assertEqual(self.browser._files.currentItem().text(), "b.tif")
+        self.assertEqual(self.messages[-1], "2 new files.")
+        self.assertEqual(self.browser.update_list(), 0)
+        self.assertEqual(self.messages[-1], "No new files.")
+
+    def test_update_list_finds_new_subfolders(self):
+        os.mkdir(os.path.join(self.tmpdir, "WAXS"))
+        self.browser.update_list()
+        self.assertEqual(self.browser._folders.count(), 1)
+
+    def test_auto_update(self):
+        from pysaxsproc.viewer.browser import AUTO_UPDATE_INTERVAL_S
+
+        self.assertEqual(AUTO_UPDATE_INTERVAL_S, 10)
+        self.assertFalse(self.browser.auto_update_check.isChecked())
+        self.browser.auto_update_check.setChecked(True)
+        self.assertTrue(self.browser._auto_timer.isActive())
+        self.assertEqual(self.browser._auto_timer.interval(), 10_000)
+        self._write("d.tif", 4000)
+        self.browser._auto_timer.timeout.emit()
+        self.assertEqual(self.browser.file_names()[0], "d.tif")
+        self.assertEqual(self.messages, ["1 new file."])
+        self.browser._auto_timer.timeout.emit()      # nothing new: stays quiet
+        self.assertEqual(self.messages, ["1 new file."])
+        self.browser.auto_update_check.setChecked(False)
+        self.assertFalse(self.browser._auto_timer.isActive())
+
+    def test_unchanged_list_is_not_rebuilt(self):
+        first = self.browser._files.item(0)
+        self.browser.update_list()
+        self.assertIs(self.browser._files.item(0), first)
 
 
 @unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")

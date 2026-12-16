@@ -57,6 +57,7 @@ class ViewerPanel(QtWidgets.QWidget):
 
         self.browser = FileBrowser()
         self.browser.file_selected.connect(self.open_path)
+        self.browser.list_updated.connect(self.status_message)
 
         self.canvas = ImageCanvas()
         self.canvas.cursor_moved.connect(self.status_message)

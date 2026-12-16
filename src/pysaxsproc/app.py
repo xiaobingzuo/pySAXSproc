@@ -36,11 +36,12 @@ HOME_KEY = "home_directory"
 FONT_POINT_SIZE = 10
 #: Text colour of every push button and tool button, so the function buttons
 #: stand out from labels and fields (user request, 2026-12-14).  Disabled
-#: buttons stay grey, so blue also means "can be clicked now".
+#: buttons stay grey, so blue also means "can be clicked now".  The labels are
+#: bold too (user request, 2026-12-16).
 BUTTON_TEXT_COLOUR = "#0047b3"
 BUTTON_DISABLED_COLOUR = "#9a9a9a"
 BUTTON_STYLE = (
-    f"QPushButton, QToolButton {{ color: {BUTTON_TEXT_COLOUR}; }}"
+    f"QPushButton, QToolButton {{ color: {BUTTON_TEXT_COLOUR}; font-weight: bold; }}"
     f"QPushButton:disabled, QToolButton:disabled {{ color: {BUTTON_DISABLED_COLOUR}; }}"
 )
 
@@ -183,8 +184,8 @@ def apply_font_size(application: QtWidgets.QApplication, points: int = FONT_POIN
 
 
 def apply_button_style(application: QtWidgets.QApplication) -> None:
-    """Blue text on every push / tool button of the application (only the text
-    colour is set, so the buttons keep the platform's look)."""
+    """Bold blue text on every push / tool button of the application (only the
+    text colour and weight are set, so the buttons keep the platform's look)."""
     if BUTTON_STYLE not in application.styleSheet():
         application.setStyleSheet(application.styleSheet() + BUTTON_STYLE)
 
