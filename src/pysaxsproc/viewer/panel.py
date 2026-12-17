@@ -17,7 +17,7 @@ from contextlib import contextmanager
 
 from ..calibration.tilt import q_lookup_for
 from .info import info_html
-from ..io import load_image, read_mask
+from ..io import apply_setup_to_geometry, load_image, read_mask, read_setup_mat
 from ..model import (
     EVENT_FRAME_CHANGED,
     EVENT_GEOMETRY_CHANGED,
@@ -27,9 +27,34 @@ from ..model import (
 from ..model.session import Session
 from .browser import FileBrowser
 from .canvas import ImageCanvas
+from .qaxes import QAxes, is_preset_geometry
 from .qtcompat import QtCore, QtWidgets
 from .typed_spin import TypedSpinBox
 from .scaling import COLORMAPS, DEFAULT_LIMITS, DEFAULT_SCALING, SCALINGS
+
+
+class _VerticalScrollArea(QtWidgets.QScrollArea):
+    """Scrolls vertically only, and is never narrower than its contents.
+
+    The side panel grew taller than a laptop screen with Setup Geometry.  A
+    plain scroll area would let the splitter squeeze it and cut off the right
+    of every row; asking the contents each time keeps it correct whatever the
+    font.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        hint = super().minimumSizeHint()
+        widget = self.widget()
+        if widget is not None:
+            bar = self.style().pixelMetric(QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent)
+            hint.setWidth(widget.minimumSizeHint().width() + bar + 2 * self.frameWidth())
+        return hint
 
 
 class ViewerPanel(QtWidgets.QWidget):
@@ -62,7 +87,8 @@ class ViewerPanel(QtWidgets.QWidget):
         self.canvas = ImageCanvas()
         self.canvas.cursor_moved.connect(self.status_message)
 
-        controls = self._build_controls()
+        controls = _VerticalScrollArea()
+        controls.setWidget(self._build_controls())
 
         # Connected only after the controls exist: _on_view_changed writes
         # into the X/Y range spin boxes, and constructing the canvas above can
@@ -262,6 +288,7 @@ class ViewerPanel(QtWidgets.QWidget):
         correction_form.addRow(clear_mask_button)
 
         layout.addWidget(correction_group)
+        layout.addWidget(self._build_setup_group())
 
         # Info -------------------------------------------------------------
         info_group = QtWidgets.QGroupBox("Image")
@@ -280,6 +307,120 @@ class ViewerPanel(QtWidgets.QWidget):
 
         layout.addStretch(1)
         return panel
+
+    #: (geometry attribute, label, decimals, minimum, maximum) for the Setup
+    #: Geometry fields.  Beam centre is 1-based pixels, as in the setup file.
+    SETUP_FIELDS = (
+        ("beam_x", "BeamX (px)", 2, -1e5, 1e5),
+        ("beam_y", "BeamY (px)", 2, -1e5, 1e5),
+        ("sdd_mm", "SDD (mm)", 2, 0.0, 1e5),
+        ("yaw_deg", "Yaw (°)", 3, -90.0, 90.0),
+        ("incident_angle_deg", "Alpha_i (°)", 3, -90.0, 90.0),
+        ("energy_kev", "Energy (keV)", 4, 0.0, 1000.0),
+        ("pixel_size_mm", "Pixel size (mm)", 4, 0.0, 10.0),
+    )
+
+    def _build_setup_group(self) -> QtWidgets.QGroupBox:
+        """Setup Geometry: load a setup file, view / edit the geometry, q axes.
+
+        SAXSimageviewer's Plugin > Experiment Setup.  The values are the
+        session's geometry, shared with the Calibration and 2D -> 1D tabs, so
+        an edit here takes effect there too (and theirs show up here).
+        """
+        group = QtWidgets.QGroupBox("Setup Geometry")
+        form = QtWidgets.QFormLayout(group)
+
+        load_button = QtWidgets.QPushButton("Load setup file…")
+        load_button.setToolTip("Read beam centre, SDD, yaw, alpha_i, energy and pixel size "
+                               "from a MATLAB setup .mat (qCalibration or Experiment Setup)")
+        load_button.clicked.connect(self._on_load_setup)
+        form.addRow(load_button)
+
+        self._setup_spins: dict[str, QtWidgets.QDoubleSpinBox] = {}
+        for attribute, label, decimals, low, high in self.SETUP_FIELDS:
+            spin = QtWidgets.QDoubleSpinBox()
+            spin.setRange(low, high)
+            spin.setDecimals(decimals)
+            # Applied on Enter / leaving the field / arrow keys, not on every
+            # keystroke of a number being typed.
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(lambda value, a=attribute: self._on_setup_edited(a, value))
+            self._setup_spins[attribute] = spin
+            form.addRow(label, spin)
+
+        self.setup_edit_check = QtWidgets.QCheckBox("Edit values")
+        self.setup_edit_check.setToolTip("Unlock the values above; a change takes effect "
+                                         "when you press Enter or leave the field")
+        self.setup_edit_check.toggled.connect(self._set_setup_editable)
+        self.show_q_check = QtWidgets.QCheckBox("Show qy, qz axes")
+        self.show_q_check.setToolTip("q_y on the bottom axis and q_z on the left, pixel numbers "
+                                     "on the top and right; untick for pixel numbers only")
+        self.show_q_check.setChecked(True)
+        self.show_q_check.toggled.connect(lambda _on: self._update_q_axes())
+        form.addRow(self._row(self.setup_edit_check, self.show_q_check))
+
+        self._set_setup_editable(False)
+        self._sync_setup_fields()
+        return group
+
+    def _set_setup_editable(self, editable: bool) -> None:
+        for spin in self._setup_spins.values():
+            spin.setReadOnly(not editable)
+            spin.setButtonSymbols(
+                QtWidgets.QAbstractSpinBox.ButtonSymbols.UpDownArrows if editable
+                else QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons
+            )
+
+    def _sync_setup_fields(self) -> None:
+        geometry = self._session.geometry
+        with self._suppressed():
+            for attribute, spin in self._setup_spins.items():
+                spin.setValue(float(getattr(geometry, attribute)))
+
+    def _on_setup_edited(self, attribute: str, value: float) -> None:
+        if self._suppress_depth:
+            return
+        setattr(self._session.geometry, attribute, float(value))
+        self._session.notify(EVENT_GEOMETRY_CHANGED)
+
+    def _on_load_setup(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, "Load setup file", self._session.start_directory(),
+            "MATLAB setup files (*.mat);;All files (*)"
+        )
+        if path:
+            self.load_setup_file(path)
+
+    def load_setup_file(self, path: str) -> bool:
+        """Read a setup .mat into the session geometry; False on failure."""
+        try:
+            variable, fields = read_setup_mat(path)
+            geometry = self._session.geometry
+            # A file without ai is a transmission setup: alpha_i 0, not
+            # whatever the previous file had.
+            geometry.incident_angle_deg = 0.0
+            applied = apply_setup_to_geometry(fields, geometry)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the user
+            QtWidgets.QMessageBox.critical(
+                self, "Could not read setup file",
+                f"{os.path.basename(path)}\n\n{exc}\n\n{traceback.format_exc()}",
+            )
+            return False
+        self._session.notify(EVENT_GEOMETRY_CHANGED)
+        missing = [label for attribute, label, *_ in self.SETUP_FIELDS
+                   if attribute not in applied and attribute != "incident_angle_deg"]
+        message = f"Loaded setup '{variable}' from {os.path.basename(path)}"
+        if missing:
+            message += f" (not in file: {', '.join(missing)})"
+        self.status_message.emit(message)
+        return True
+
+    def _update_q_axes(self) -> None:
+        geometry = self._session.geometry
+        q_axes = None
+        if self.show_q_check.isChecked() and not is_preset_geometry(geometry):
+            q_axes = QAxes.from_geometry(geometry)
+        self.canvas.set_q_axes(q_axes)
 
     @staticmethod
     def _row(*widgets) -> QtWidgets.QWidget:
@@ -599,6 +740,7 @@ class ViewerPanel(QtWidgets.QWidget):
             self._redraw(keep_view=True)
             self._mark_beam()
             self._update_info()
+            self._sync_setup_fields()
 
     def _mark_beam(self) -> None:
         """Keep the q readout in step with the geometry.
@@ -610,6 +752,7 @@ class ViewerPanel(QtWidgets.QWidget):
         """
         geometry = self._session.geometry
         self.canvas.set_q_lookup(q_lookup_for(geometry))
+        self._update_q_axes()
 
     def _redraw(self, *, keep_view: bool, keep_limits: bool | None = None) -> None:
         self.canvas.set_image(

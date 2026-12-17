@@ -41,7 +41,8 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "SDD": ("SDD",),
     "yaw": ("yaw", "tiltangle"),
     "pSize": ("pSize", "psize"),
-    "BeamXY": ("BeamXY",),
+    "BeamXY": ("BeamXY", "center"),      # center: gisaxsleenew's setup files
+    "ai": ("ai",),
     "row": ("row",),
     "col": ("col",),
     "isPilatus2m": ("isPilatus2m",),
@@ -204,6 +205,7 @@ def apply_setup_to_geometry(fields: dict, geometry) -> list[str]:
     set_float("sdd_mm", "SDD")
     set_float("yaw_deg", "yaw")
     set_float("pixel_size_mm", "pSize")
+    set_float("incident_angle_deg", "ai")
 
     energy = _as_float(_lookup(fields, "eng"))
     if energy is None or energy <= 0:

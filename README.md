@@ -266,6 +266,26 @@ The matplotlib toolbar's own zoom (magnifier) and pan (hand) modes still work. W
 one is on it owns the mouse, so clicks don't pick pixels or draw. **Esc**, or any of the
 Full / ＋ / － / Back buttons, switches it off.
 
+**Setup Geometry** (right-hand panel, below Corrections) works like SAXSimageviewer's
+Plugin › Experiment Setup. **Load setup file…** reads a MATLAB setup `.mat`, either a
+qCalibration / pySAXSproc setup (`BeamXY`, `SDD`, `yaw`, `eng`, `pSize`) or an Experiment
+Setup file (`center`, `xeng`, `psize`, `ai`). It then shows **BeamX, BeamY** (1-based
+pixels), **SDD** (mm), **Yaw** (°), **Alpha_i** (°, the GISAXS incidence angle; 0 if the
+file has none), **Energy** (keV) and **Pixel size** (mm). The values are read-only until you
+tick **Edit values**. A change takes effect when you press Enter or leave the field. These
+values are the program's one shared geometry, so the Calibration and 2D → 1D tabs use your
+edits too, and a setup loaded or fitted there shows up here.
+
+Once a setup is loaded (or the geometry is calibrated or edited), the image gets **q_y on
+the bottom axis and q_z on the left**, with the pixel numbers moved to the top and right.
+Untick **Show qy, qz axes** for pixel numbers only. A detector's nominal values, filled in
+when an image of a known size opens, don't count as a setup. Unlike MATLAB's linear
+`pxQ` scale, the axes are exact for the tilted detector. They agree with the cursor's q readout
+at wide angles, and α_i shifts q_z as in GISAXS: q_z = k (sin(ψ − α_i) + sin α_i), where ψ is
+the angle above the direct beam, so q_z = 0 at the direct beam and 2k sin α_i at the
+specular spot. q_y is read along the row through the beam centre and q_z along its column.
+Saved setup files now include `ai`.
+
 The file name is shown above the image, with the frame number appended for a stack.
 
 The **Image zoom** group controls what happens to that zoom when the next image loads.

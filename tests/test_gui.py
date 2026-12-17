@@ -2148,6 +2148,125 @@ class TestViewerFileList(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")
+class TestViewerSetupGeometry(unittest.TestCase):
+    """Image Viewer > Setup Geometry: load a setup, edit it, q_y / q_z axes."""
+
+    @classmethod
+    def setUpClass(cls):
+        from pysaxsproc.viewer.qtcompat import QtWidgets as W
+
+        cls.app = W.QApplication.instance() or W.QApplication([])
+
+    def setUp(self):
+        import tifffile
+
+        from pysaxsproc.app import MainWindow
+
+        self.tmpdir = tempfile.mkdtemp()
+        self.image = os.path.join(self.tmpdir, "frame.tif")
+        tifffile.imwrite(self.image, np.ones((200, 300), dtype=np.float32))
+        self.window = MainWindow()
+        self.window.show()
+        self.viewer = self.window.viewer
+        self.geometry = self.viewer._session.geometry
+        self.geometry.beam_x = self.geometry.beam_y = 0.0      # no setup yet
+        self.viewer.open_path(self.image)
+        self.app.processEvents()
+
+    def tearDown(self):
+        self.window.close()
+        self.window.deleteLater()
+        self.app.processEvents()
+
+    def _setup_file(self, name, fields):
+        from scipy.io import savemat
+
+        path = os.path.join(self.tmpdir, name)
+        savemat(path, {"saxs": fields})
+        return path
+
+    def test_load_qcalibration_setup_shows_values_and_q_axes(self):
+        self.assertFalse(self.viewer.canvas.q_axes_shown)          # no beam centre yet
+        path = self._setup_file("setup.mat", {
+            "BeamXY": np.array([150.5, 60.25]), "SDD": 2500.0, "yaw": 1.5,
+            "eng": 12.0, "pSize": 0.172,
+        })
+        self.assertTrue(self.viewer.load_setup_file(path))
+        spins = self.viewer._setup_spins
+        self.assertEqual(spins["beam_x"].value(), 150.5)
+        self.assertEqual(spins["beam_y"].value(), 60.25)
+        self.assertEqual(spins["sdd_mm"].value(), 2500.0)
+        self.assertEqual(spins["yaw_deg"].value(), 1.5)
+        self.assertEqual(spins["incident_angle_deg"].value(), 0.0)  # default
+        self.assertEqual(spins["energy_kev"].value(), 12.0)
+        self.assertTrue(self.viewer.canvas.q_axes_shown)
+        axes = self.viewer.canvas._axes
+        self.assertEqual(axes.xaxis.get_ticks_position(), "top")    # pixels top / right
+        self.assertEqual(axes.yaxis.get_ticks_position(), "right")
+
+    def test_experiment_setup_file_with_center_and_ai(self):
+        path = self._setup_file("gisaxs.mat", {
+            "center": np.array([100.0, 20.0]), "SDD": 1800.0, "xeng": 10.0,
+            "psize": 0.172, "ai": 0.15,
+        })
+        self.assertTrue(self.viewer.load_setup_file(path))
+        self.assertEqual((self.geometry.beam_x, self.geometry.beam_y), (100.0, 20.0))
+        self.assertAlmostEqual(self.geometry.energy_kev, 10.0)
+        self.assertAlmostEqual(self.viewer._setup_spins["incident_angle_deg"].value(), 0.15)
+
+    def test_values_are_read_only_until_edit_is_ticked(self):
+        spin = self.viewer._setup_spins["sdd_mm"]
+        self.assertTrue(spin.isReadOnly())
+        self.viewer.setup_edit_check.setChecked(True)
+        self.assertFalse(spin.isReadOnly())
+        self.viewer.load_setup_file(self._setup_file("s.mat", {
+            "BeamXY": np.array([150.0, 60.0]), "SDD": 2500.0, "eng": 12.0, "pSize": 0.172}))
+        before = self.viewer.canvas._q_axes
+        spin.setValue(3000.0)                                    # = typed + Enter
+        self.assertEqual(self.geometry.sdd_mm, 3000.0)           # shared geometry
+        self.assertNotEqual(self.viewer.canvas._q_axes, before)  # axes follow
+        self.assertAlmostEqual(self.viewer.canvas._q_axes.sdd_px, 3000.0 / 0.172)
+        self.viewer._setup_spins["incident_angle_deg"].setValue(0.2)
+        self.assertEqual(self.viewer.canvas._q_axes.alpha_i_deg, 0.2)
+        self.viewer.setup_edit_check.setChecked(False)
+        self.assertTrue(spin.isReadOnly())
+
+    def test_detector_preset_alone_shows_no_q_axes(self):
+        from pysaxsproc.model import EVENT_GEOMETRY_CHANGED
+
+        self.geometry.apply_detector_preset("Pilatus300K")       # what image-size detection does
+        self.viewer._session.notify(EVENT_GEOMETRY_CHANGED)
+        self.assertFalse(self.viewer.canvas.q_axes_shown)
+        self.geometry.beam_x += 3.0                              # calibrated / edited
+        self.viewer._session.notify(EVENT_GEOMETRY_CHANGED)
+        self.assertTrue(self.viewer.canvas.q_axes_shown)
+
+    def test_q_axes_can_be_turned_off(self):
+        self.viewer.load_setup_file(self._setup_file("s.mat", {
+            "BeamXY": np.array([150.0, 60.0]), "SDD": 2500.0, "eng": 12.0, "pSize": 0.172}))
+        self.assertTrue(self.viewer.canvas.q_axes_shown)
+        self.viewer.show_q_check.setChecked(False)
+        self.assertFalse(self.viewer.canvas.q_axes_shown)
+        axes = self.viewer.canvas._axes
+        self.assertEqual(axes.xaxis.get_ticks_position(), "bottom")
+        self.assertEqual(axes.yaxis.get_ticks_position(), "left")
+        self.viewer.show_q_check.setChecked(True)
+        self.assertTrue(self.viewer.canvas.q_axes_shown)
+
+    def test_q_axes_survive_a_new_image_size(self):
+        import tifffile
+
+        self.viewer.load_setup_file(self._setup_file("s.mat", {
+            "BeamXY": np.array([150.0, 60.0]), "SDD": 2500.0, "eng": 12.0, "pSize": 0.172}))
+        other = os.path.join(self.tmpdir, "bigger.tif")
+        tifffile.imwrite(other, np.ones((250, 320), dtype=np.float32))
+        self.viewer.open_path(other)
+        self.app.processEvents()
+        self.assertTrue(self.viewer.canvas.q_axes_shown)
+        self.assertEqual(len(self.viewer.canvas._axes.child_axes), 2)
+
+
+@unittest.skipUnless(HAVE_GUI, "PyQt6 / tifffile not installed")
 class TestFontSize(unittest.TestCase):
     def test_default_font_is_10_points(self):
         from pysaxsproc.app import FONT_POINT_SIZE, MainWindow, apply_font_size

@@ -491,5 +491,70 @@ class TestImageInfo(unittest.TestCase):
         self.assertEqual(logged["X-ray energy"], "12 keV (log)")
 
 
+class TestQAxes(unittest.TestCase):
+    """q_y / q_z axis maps (viewer.qaxes), against the tilt model and by hand."""
+
+    def _geometry(self, **changes):
+        from pysaxsproc.model.geometry import ScatteringGeometry
+
+        geometry = ScatteringGeometry(beam_x=241.0, beam_y=101.0, sdd_mm=2000.0,
+                                      yaw_deg=0.0, energy_kev=13.3, pixel_size_mm=0.172)
+        for name, value in changes.items():
+            setattr(geometry, name, value)
+        return geometry
+
+    def test_needs_a_beam_centre(self):
+        from pysaxsproc.viewer.qaxes import QAxes
+
+        self.assertIsNone(QAxes.from_geometry(self._geometry(beam_x=0.0)))
+        self.assertIsNone(QAxes.from_geometry(self._geometry(sdd_mm=0.0)))
+        self.assertIsNotNone(QAxes.from_geometry(self._geometry()))
+
+    def test_zero_at_the_beam_and_agrees_with_the_q_readout(self):
+        from pysaxsproc.calibration.tilt import TiltGeometry, two_theta_at
+        from pysaxsproc.viewer.qaxes import QAxes
+
+        for yaw in (0.0, 15.0):
+            geometry = self._geometry(yaw_deg=yaw)
+            axes = QAxes.from_geometry(geometry)
+            tilt = TiltGeometry.from_scattering(geometry)
+            # 0-based data coordinates; the beam centre is 1-based.
+            self.assertAlmostEqual(float(axes.qy(240.0)), 0.0, places=12)
+            self.assertAlmostEqual(float(axes.qz(100.0)), 0.0, places=12)
+            # Along the beam row / column the transverse component is
+            # k sin(2θ) (|q| = 2k sin θ also has a small part along the beam).
+            for x in (0.0, 480.0):
+                expected = axes.k * np.sin(two_theta_at(x + 1, 101.0, tilt))
+                self.assertAlmostEqual(abs(float(axes.qy(x))), float(expected), places=10)
+            for y in (0.0, 600.0):
+                expected = axes.k * np.sin(two_theta_at(241.0, y + 1, tilt))
+                self.assertAlmostEqual(abs(float(axes.qz(y))), float(expected), places=10)
+            self.assertGreater(float(axes.qy(480.0)), 0)      # right is +q_y
+            self.assertGreater(float(axes.qz(600.0)), 0)      # up is +q_z
+
+    def test_inverse_round_trips(self):
+        from pysaxsproc.viewer.qaxes import QAxes
+
+        for yaw, ai in ((0.0, 0.0), (15.0, 0.0), (-10.0, 0.3), (0.0, 2.0)):
+            axes = QAxes.from_geometry(self._geometry(yaw_deg=yaw, incident_angle_deg=ai))
+            pixels = np.linspace(-500.0, 1500.0, 41)
+            np.testing.assert_allclose(axes.x_of_qy(axes.qy(pixels)), pixels, atol=1e-6)
+            np.testing.assert_allclose(axes.y_of_qz(axes.qz(pixels)), pixels, atol=1e-6)
+
+    def test_alpha_i_puts_the_specular_spot_at_2k_sin_ai(self):
+        from pysaxsproc.viewer.qaxes import QAxes
+
+        ai = 0.2
+        axes = QAxes.from_geometry(self._geometry(incident_angle_deg=ai))
+        sdd_px = 2000.0 / 0.172
+        specular_row = 100.0 + sdd_px * np.tan(np.deg2rad(2 * ai))   # 0-based
+        self.assertAlmostEqual(float(axes.qz(100.0)), 0.0, places=12)          # direct beam
+        self.assertAlmostEqual(float(axes.qz(specular_row)),
+                               2 * axes.k * np.sin(np.deg2rad(ai)), places=10)
+        # q_y does not depend on the incidence angle.
+        flat = QAxes.from_geometry(self._geometry())
+        self.assertAlmostEqual(float(axes.qy(400.0)), float(flat.qy(400.0)), places=12)
+
+
 if __name__ == "__main__":
     unittest.main()

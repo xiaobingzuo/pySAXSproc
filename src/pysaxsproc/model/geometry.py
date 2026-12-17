@@ -76,6 +76,9 @@ class ScatteringGeometry:
     beam_y: float = 0.0           # MATLAB BeamXY(2), pixels, 1-based
     sdd_mm: float = 2000.0
     yaw_deg: float = 0.0
+    #: GISAXS incidence angle alpha_i (MATLAB gisaxsleenew's ``ai``).  Used
+    #: only for the Viewer's q_z axis; transmission SAXS leaves it at 0.
+    incident_angle_deg: float = 0.0
     pixel_size_mm: float = 0.075
     rows: int = 0
     columns: int = 0
@@ -139,6 +142,7 @@ MATLAB_FIELD_MAP: dict[str, str] = {
     "energy_kev": "eng",
     "sdd_mm": "SDD",
     "yaw_deg": "yaw",
+    "incident_angle_deg": "ai",
     "pixel_size_mm": "pSize",
     "rows": "row",
     "columns": "col",

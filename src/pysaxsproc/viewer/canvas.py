@@ -109,6 +109,9 @@ class ImageCanvas(QtWidgets.QWidget):
         self._overlays: dict[str, list] = {}
         self._title = ""
         self._q_lookup = None
+        #: viewer.qaxes.QAxes while q_y / q_z axes are shown, else None.
+        self._q_axes = None
+        self._secondary_axes: list = []
         #: When set, left clicks (and pointer moves) outside the image axes --
         #: on the margins, the colourbar -- are reported too, in the image's
         #: data coordinates, which then lie outside the image.  Off by
@@ -322,6 +325,9 @@ class ImageCanvas(QtWidgets.QWidget):
             )
             self._axes.set_xlabel("x (pixels)")
             self._axes.set_ylabel("y (pixels)")
+            # clear() above dropped any q axes (they are child axes).
+            self._secondary_axes = []
+            self._apply_q_axes()
             self._apply_title()
             self._attach_colorbar()
         else:
@@ -582,6 +588,44 @@ class ImageCanvas(QtWidgets.QWidget):
         self.cursor_moved.emit(
             format_pixel_readout(column, row, float(self._raw[row, column]), q=q)
         )
+
+    def set_q_axes(self, q_axes) -> None:
+        """Show q_y (bottom) and q_z (left) axes, pixels moving to top / right.
+
+        ``q_axes`` is a :class:`~pysaxsproc.viewer.qaxes.QAxes`, or None for
+        pixel numbers only (bottom / left, as before).
+        """
+        if q_axes == self._q_axes:
+            return
+        self._q_axes = q_axes
+        self._apply_q_axes()
+        self._canvas.draw_idle()
+
+    @property
+    def q_axes_shown(self) -> bool:
+        return bool(self._secondary_axes)
+
+    def _apply_q_axes(self) -> None:
+        for axis in self._secondary_axes:
+            axis.remove()
+        self._secondary_axes = []
+        axes = self._axes
+        q = self._q_axes
+        if q is None:
+            axes.xaxis.set_ticks_position("bottom")
+            axes.xaxis.set_label_position("bottom")
+            axes.yaxis.set_ticks_position("left")
+            axes.yaxis.set_label_position("left")
+            return
+        axes.xaxis.set_ticks_position("top")
+        axes.xaxis.set_label_position("top")
+        axes.yaxis.set_ticks_position("right")
+        axes.yaxis.set_label_position("right")
+        qy_axis = axes.secondary_xaxis("bottom", functions=(q.qy, q.x_of_qy))
+        qy_axis.set_xlabel("q$_y$ (Å$^{-1}$)")
+        qz_axis = axes.secondary_yaxis("left", functions=(q.qz, q.y_of_qz))
+        qz_axis.set_ylabel("q$_z$ (Å$^{-1}$)")
+        self._secondary_axes = [qy_axis, qz_axis]
 
     def set_q_lookup(self, lookup) -> None:
         """Set ``lookup(column, row) -> q`` (0-based), or None to hide q.

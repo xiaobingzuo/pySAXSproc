@@ -73,6 +73,7 @@ def setup_struct(geometry, settings: ConversionSettings, mask: np.ndarray | None
         "wavelength": float(geometry.wavelength_a),
         "BeamXY": np.array([[geometry.beam_x, geometry.beam_y]], dtype=float),
         "yaw": float(geometry.yaw_deg),
+        "ai": float(geometry.incident_angle_deg),
         "SDD": float(geometry.sdd_mm),
         "SDDrel": float(geometry.sdd_pixels),
         "pSize": float(geometry.pixel_size_mm),
